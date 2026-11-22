@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const https = require('https');
 const { Transform } = require('stream');
 const axios = require('axios');
+const stats = require('../core/stats');
 const config = require('../core/config');
 
 /**
@@ -87,6 +88,8 @@ function publicBase() {
  *    l'URL: l'adresse interne du proxy n'a pas a voyager dans les liens remis au lecteur.
  *  - allVia: les SEGMENTS passent eux aussi par ce proxy -- pour les CDN qui refusent
  *    l'IP du VPS sur tout (toute la video transite alors par le tunnel).
+ *  - chromeTls: playlists lues avec l'empreinte TLS de Chrome (impit) -- pour les CDN
+ *    (fsvid, vidzy) qui servent une fausse playlist en boucle aux autres clients.
  */
 function normalizeSpec(spec = {}) {
   return {
@@ -95,6 +98,7 @@ function normalizeSpec(spec = {}) {
     p: Array.isArray(spec.playlistHints) ? spec.playlistHints : [],
     ...(spec.playlistVia ? { v: spec.playlistVia } : {}),
     ...(spec.playlistVia && spec.allVia ? { a: 1 } : {}),
+    ...(spec.chromeTls ? { t: 1 } : {}),
   };
 }
 
@@ -381,7 +385,7 @@ const PLAYLIST_URI_TAGS = /^#EXT-X-(MEDIA|I-FRAME-STREAM-INF|RENDITION-REPORT)\b
 /** Reecrit une playlist pour que tout ce qu'elle reference repasse par le proxy. */
 function rewritePlaylist(text, baseUrl, spec) {
   // La certitude du parent ne se transmet pas aux enfants: c'est chaque ligne qui la porte.
-  const childSpec = { h: spec.h, r: spec.r, p: spec.p, ...(spec.v ? { v: spec.v } : {}), ...(spec.a ? { a: 1 } : {}) };
+  const childSpec = { h: spec.h, r: spec.r, p: spec.p, ...(spec.v ? { v: spec.v } : {}), ...(spec.a ? { a: 1 } : {}), ...(spec.t ? { t: 1 } : {}) };
   let nextIsVariant = false;
 
   return text
@@ -490,6 +494,12 @@ function isClientGone(err) {
  * reecrite n'a ni la meme taille ni les memes octets que l'originale.
  */
 async function fetchPlaylist(target, spec) {
+  if (spec.t) {
+    // shortcut: impit ne passe pas par playlistVia; a combiner si un CDN exige les deux.
+    const { status, text } = await require('./hosterImpit').fetchText(target, spec.h);
+    if (status >= 400 || !startsPlaylist(Buffer.from(text.slice(0, 64)))) return null;
+    return rewritePlaylist(text, target, spec);
+  }
   const upstream = await axios({
     method: 'get',
     url: target,
@@ -655,7 +665,8 @@ async function handle(req, res) {
     // proxy de reference contourne le probleme autrement (il decompresse et retire
     // l'en-tete); demander l'identite est plus simple et ne coute rien: une video est deja
     // compressee, gzip ne lui gagne rien.
-    headers['Accept-Encoding'] = 'identity';
+    // Sauf recette contraire: le CDN fsvid/vidzy sert un leurre a tout autre en-tete que celui de Chrome.
+    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'accept-encoding')) headers['Accept-Encoding'] = 'identity';
 
     const upstream = await axios({
       method: isHead ? 'head' : 'get',
@@ -721,6 +732,12 @@ async function handle(req, res) {
     }
 
     if (isHead) return res.end();
+
+    // Pour l'onglet Stats: le proxy ne connait pas la source, seulement l'hote qui sert.
+    stats.proxyRequest();
+    let host = 'autre';
+    try { host = new URL(target).hostname; } catch { /* cible illisible */ }
+    upstream.data.on('data', (chunk) => stats.proxyTraffic(host, chunk.length));
 
     upstream.data.on('error', (err) => {
       if (!isClientGone(err)) console.warn(`[streamProxy] flux interrompu sur ${target.slice(0, 80)}: ${err.message}`);

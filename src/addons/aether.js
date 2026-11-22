@@ -98,6 +98,11 @@ const PROXY_SPEC_RULES = [
     skipBytes: 8,
     contentType: 'video/mp2t',
   },
+  {
+    // Meridian (CDN kaxate): segments MPEG-TS intacts mais etiquetes image/jpeg.
+    match: 'kaxate\\.[a-z]+/.*\\.jpe?g(\\?|$)',
+    contentType: 'video/mp2t',
+  },
 ];
 
 /** Premiere URL .m3u8 trouvee dans un JSON, quelle que soit la cle utilisee. */
@@ -229,7 +234,10 @@ const SERVERS = {
     async resolve({ http, path, refererUrl }) {
       const data = await apiGet(http, `https://meridian.${config.AETHER_API_DOMAIN}${showPath(path)}`, refererUrl);
       if (typeof data?.url !== 'string') return null;
-      return { url: data.url, headers: cdnHeaders(new URL(data.url).origin) };
+      // La playlist n'a ni extension .m3u8 ni bon type MIME (text/html): sans indice, le
+      // proxy la relayait telle quelle et le lecteur allait chercher les segments en
+      // direct, sans en-tetes -- 403. Seule la playlist porte `token1=`, pas ses segments.
+      return { url: data.url, headers: cdnHeaders(new URL(data.url).origin), playlistHints: ['token1='] };
     },
   },
 
@@ -323,6 +331,7 @@ async function getStreams({ tmdbId, type, season, episode }) {
         url: kit.proxied(resolved.url, {
           headers: resolved.headers || playbackHeaders(refererUrl),
           rules: PROXY_SPEC_RULES,
+          playlistHints: resolved.playlistHints,
         }),
         direct: true,
         sourceName: `Aether · ${server.label}`,

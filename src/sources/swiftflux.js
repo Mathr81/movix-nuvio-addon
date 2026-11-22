@@ -54,7 +54,7 @@ async function getStreams({ tmdbId, type, season, episode }) {
         sourceName: 'SwiftFlux',
         player: 'SwiftFlux',
         lang: file.language || entry.language,
-        quality: [file.quality, file.size].filter(Boolean).join(' ') || undefined,
+        quality: file.quality || undefined, // la taille, le proxy la mesure: elle sert au debit
         direct: true,
       });
     }

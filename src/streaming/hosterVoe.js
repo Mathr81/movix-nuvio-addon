@@ -72,6 +72,9 @@ function extractJson(html) {
   return null;
 }
 
+// Page d'un fichier supprime, chez voe comme chez les hebergeurs JWPlayer (uqload, lulustream...).
+const DEAD_PAGE = /no longer available|file (?:was )?(?:deleted|removed)|file (?:is )?not found|video not found|has been (?:deleted|removed)/i;
+
 const REDIRECT_PATTERNS = [
   // Page d'attente "Loading..." (2026-09): renvoie vers la meme URL munie d'un jeton
   // `?ch=1&js=<JWT>`. Le motif generique plus bas la reconnaissait aussi, mais SANS la
@@ -97,7 +100,9 @@ async function fetchPlayerPage(embedUrl, { timeout = 8000, maxRedirects = 3 } = 
   });
 
   let current = embedUrl;
-  let html = String((await http.get(current)).data || '');
+  let first = await http.get(current);
+  let status = first.status;
+  let html = String(first.data || '');
 
   for (let hop = 0; hop < maxRedirects; hop += 1) {
     if (/type=["']?\s*application\/json/i.test(html) && html.includes('<script')) break;
@@ -114,20 +119,23 @@ async function fetchPlayerPage(embedUrl, { timeout = 8000, maxRedirects = 3 } = 
 
     const next = new URL(target, current).toString();
     const response = await http.get(next, { headers: { Referer: current } });
+    status = response.status;
     html = String(response.data || '');
     current = next;
   }
 
-  return { html, url: current };
+  return { html, url: current, status };
 }
 
 /**
  * @returns {Promise<{ok: true, url: string} | {ok: false, reason: string}>}
  */
 async function extract(embedUrl) {
-  const { html, url: playerUrl } = await fetchPlayerPage(embedUrl);
+  const { html, url: playerUrl, status } = await fetchPlayerPage(embedUrl);
 
   const blob = extractJson(html);
+  // Video supprimee (404/410, ou page "not found"): a distinguer d'un extracteur casse.
+  if (!blob && (status === 404 || status === 410 || DEAD_PAGE.test(html))) return { ok: false, reason: 'unavailable', playerUrl };
   if (!blob) return { ok: false, reason: 'no-json', playerUrl };
 
   let data;
@@ -145,4 +153,4 @@ async function extract(embedUrl) {
   return { ok: true, url: source, playerUrl };
 }
 
-module.exports = { extract, decrypt, extractJson, BROWSER_UA };
+module.exports = { extract, decrypt, extractJson, BROWSER_UA, DEAD_PAGE };

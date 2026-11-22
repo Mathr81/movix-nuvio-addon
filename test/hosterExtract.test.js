@@ -49,17 +49,51 @@ test('lien resolu par Movix: extraction locale prioritaire si l\'hebergeur est c
   const { apply } = require('../src/sources/resolved');
   const table = new Map([
     ['https://voe.sx/e/a2ubyfi9relu', { m3u8: 'https://proxiesembed/voe-proxy?url=x' }],
-    ['https://vidzy.org/embed-x.html', { m3u8: 'https://proxiesembed/vidzy-proxy?url=y' }],
+    ['https://video.sibnet.ru/shell.php?videoid=1', { m3u8: 'https://proxiesembed/sibnet-proxy?url=y' }],
   ]);
   const voe = apply({ url: 'https://voe.sx/e/a2ubyfi9relu' }, table);
   assert.strictEqual(voe.url, 'https://voe.sx/e/a2ubyfi9relu');
   assert.strictEqual(voe.serverFallback.url, 'https://proxiesembed/voe-proxy?url=x');
-  const vidzy = apply({ url: 'https://vidzy.org/embed-x.html' }, table);
-  assert.strictEqual(vidzy.direct, true);
-  assert.strictEqual(vidzy.url, 'https://proxiesembed/vidzy-proxy?url=y');
+  const sibnet = apply({ url: 'https://video.sibnet.ru/shell.php?videoid=1' }, table);
+  assert.strictEqual(sibnet.direct, true);
+  assert.strictEqual(sibnet.url, 'https://proxiesembed/sibnet-proxy?url=y');
 });
 
 test('seekstreaming a un extracteur local', () => {
   const { hasLocalExtractor } = require('../src/streaming/hosterExtract');
   assert.ok(hasLocalExtractor('https://neocine.embedseek.com/#sqvki'));
+});
+
+test('fsvid/vidzy: m3u8 tire du packer, leurre /troll/ ignore', () => {
+  const { packedSource } = require('../src/streaming/hosterImpit');
+  const packed = `<script>eval(function(p,a,c,k,e,d){}('0:[{1:"2://3/4/5.6"},{1:"2://3/7/8.6"}]',9,9,'sources|src|https|cdn|troll|x|m3u8|hls2|master'.split('|'),0,{}))</script>`;
+  assert.strictEqual(packedSource(packed, unpackPacker), 'https://cdn/hls2/master.m3u8');
+  assert.strictEqual(packedSource('<html></html>', unpackPacker), null);
+});
+
+test('DoodStream: pass_md5, jeton et URL finale', () => {
+  const { doodPass, doodVideoUrl } = require('../src/streaming/hosterImpit');
+  const pass = doodPass(`$.get('/pass_md5/123-45-6/abcTOKEN', function(d){ ... '?token=tok9&expiry=' })`);
+  assert.deepStrictEqual(pass, { path: '/pass_md5/123-45-6/abcTOKEN', token: 'tok9' });
+  assert.strictEqual(doodPass('<html>File not found</html>'), null);
+  assert.match(doodVideoUrl('https://x.cdn/abc~', 'tok9', 42), /^https:\/\/x\.cdn\/abc~[a-z0-9]{10}\?token=tok9&expiry=42$/);
+  assert.strictEqual(doodVideoUrl('https://b.r2.cloudflarestorage.com/v.mp4?sig', 't'), 'https://b.r2.cloudflarestorage.com/v.mp4?sig');
+  assert.strictEqual(detectHoster('https://dsvplay.com/e/abc'), 'doodstream');
+});
+
+test('turboembed: chiffrement du slug identique au lecteur, aller-retour', () => {
+  const turbo = require('../src/streaming/hosterTurbo');
+  const day = Date.UTC(2026, 10, 22, 12);
+  // Valeur relevee dans le navigateur le 2026-11-22 pour /1h1i.
+  assert.strictEqual(turbo.encrypt('1h1i', 'turboembed.com', day), 'cec023d1e003a8ab0568ded4bef57900');
+  assert.strictEqual(turbo.decrypt(turbo.encrypt('{"stream":{}}', 'turboembed.com', day), 'turboembed.com', day), '{"stream":{}}');
+  assert.strictEqual(detectHoster('https://turboembed.com/1h1i'), 'turboembed');
+});
+
+test('vidmoly: domaines parques ou bugues lus sur vidmoly.biz, miroirs reconnus', () => {
+  const { vidmolyPage } = require('../src/streaming/hosterExtract');
+  assert.strictEqual(vidmolyPage('http://vidmoly.me/embed-abc.html'), 'https://vidmoly.biz/embed-abc.html');
+  assert.strictEqual(vidmolyPage('https://vidmoly.to/embed-abc.html'), 'https://vidmoly.biz/embed-abc.html');
+  assert.strictEqual(vidmolyPage('https://voembed.net/embed-abc.html'), 'https://voembed.net/embed-abc.html');
+  assert.strictEqual(detectHoster('https://voembed.net/embed-abc.html'), 'vidmoly');
 });

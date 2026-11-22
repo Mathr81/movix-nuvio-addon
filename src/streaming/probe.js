@@ -669,7 +669,10 @@ async function attempt(access, url, durationSeconds) {
   //
   // Le motif n'est pas ancre en fin d'URL, car certaines cibles sont elles-memes des proxys
   // HLS qui portent la vraie playlist en parametre (.../m3u8-proxy?url=...master.m3u8&...).
-  const isHls = /\.m3u8/i.test(streamProxy.sourceOf(url) || url);
+  // La route du proxy le dit aussi: `/proxy/stream.m3u8` n'est servie qu'a une cible reconnue
+  // comme playlist, y compris sans extension (indices de playlist, cf. Aether Meridian).
+  const viaPlaylistRoute = streamProxy.isProxied(url) && /\.m3u8$/i.test(new URL(url).pathname);
+  const isHls = viaPlaylistRoute || /\.m3u8/i.test(streamProxy.sourceOf(url) || url);
   return isHls ? probeHls(access, url) : probeFile(access, url, durationSeconds);
 }
 
@@ -700,7 +703,7 @@ async function probe(url, { durationSeconds, refererUrl, deadline, refresh, know
   }
 
   // `v2`: les mesures anterieures n'ont pas les langues des pistes audio.
-  return cache.wrap(`probe:v2:${url}`, config.CACHE_TTL_MS, config.CACHE_EMPTY_TTL_MS, async () => {
+  const measured = await cache.wrap(`probe:v2:${url}`, config.CACHE_TTL_MS, config.CACHE_EMPTY_TTL_MS, async () => {
     // Ordre volontaire: l'amont d'abord quand on le connait (aucun detour reseau), puis
     // l'acces direct -- du moins cher au plus cher.
     const accesses = [
@@ -758,6 +761,11 @@ async function probe(url, { durationSeconds, refererUrl, deadline, refresh, know
     console.warn(`[probe] aucune mesure pour ${url.slice(0, 80)}`);
     return {};
   });
+  // Fichier mesure sans duree connue (cache d'un scan precedent): le debit se deduit ici.
+  if (measured?.bytes && !measured.bitrate && durationSeconds) {
+    return { ...measured, bitrate: Math.round((measured.bytes * 8) / durationSeconds), estimated: true };
+  }
+  return measured;
 }
 
 function formatBitrate(bitsPerSecond) {

@@ -4,6 +4,8 @@ const breaker = require('../core/breaker');
 const voe = require('./hosterVoe');
 const veev = require('./hosterVeev');
 const byse = require('./hosterByse');
+const impitHosters = require('./hosterImpit');
+const turbo = require('./hosterTurbo');
 const streamProxy = require('./streamProxy');
 
 const BROWSER_UA =
@@ -87,7 +89,7 @@ const BUILTIN_HOSTER_PATTERNS = {
     '(?:stevenfamilyedge|stevenimaginelittle|strawberriesporail|telyn610zoanthropy|timberwoodanotia|timmaybealready|toddpartneranimal|toxitabellaeatrebates306|tracylocalschool|uptodatefinishconferenceroom|valeronevijao|walterprettytheir|wolfdyslectic|yodelswartlike)\\.',
   ],
   // `ansembed` sert le lecteur Vidmoly sous un autre nom: meme extracteur.
-  vidmoly: ['vidmoly', 'ansembed'],
+  vidmoly: ['vidmoly', 'ansembed', 'voembed'],
   uqload: ['uqload'],
   sibnet: ['sibnet'],
   // Veev partage `doods.to` avec la nebuleuse DoodStream mais a son propre protocole: il
@@ -122,12 +124,25 @@ const BUILTIN_HOSTER_PATTERNS = {
   streamorigin: ['embedorigin', 'streamorigin'],
   oneupload: ['oneupload'],
   sharecloudy: ['sharecloudy'],
+  turboembed: ['turboembed'],
 };
 
 /** Hebergeurs que l'addon sait extraire SEUL, sans passer par Movix. */
-// Pas vidmoly: sa page d'attente renvoie un client HTTP vers un parking publicitaire.
-const JWPLAYER_HOSTERS = new Set(['lulustream', 'uqload', 'mixdrop', 'vidsonic']);
-const LOCAL_EXTRACTORS = new Set(['voe', 'veev', 'byse', 'upns', 'seekstreaming', 'streamorigin', 'frvideosrc', 'darkibox', 'oneupload', 'sharecloudy', 'redirector', ...JWPLAYER_HOSTERS]);
+const JWPLAYER_HOSTERS = new Set(['lulustream', 'uqload', 'mixdrop', 'vidsonic', 'vidmoly']);
+
+/**
+ * vidmoly.to renvoie vers un parking publicitaire (meme un vrai navigateur, meme via le NAS)
+ * et vidmoly.me redirige vers `embed-embed.html`: on lit directement le miroir vidmoly.biz.
+ */
+function vidmolyPage(embedUrl) {
+  const url = new URL(embedUrl);
+  if (/(^|\.)vidmoly\.(?:to|me|net)$/i.test(url.hostname)) {
+    url.protocol = 'https:';
+    url.hostname = 'vidmoly.biz';
+  }
+  return url.href;
+}
+const LOCAL_EXTRACTORS = new Set(['voe', 'veev', 'byse', 'upns', 'seekstreaming', 'streamorigin', 'frvideosrc', 'darkibox', 'oneupload', 'sharecloudy', 'redirector', 'fsvid', 'vidzy', 'doodstream', 'turboembed', ...JWPLAYER_HOSTERS]);
 
 /** Le CDN de Sharecloudy (shareNNNNN.sharecloudy.com) rend 403 sans l'Origin de son lecteur. */
 const SHARECLOUDY_ORIGIN = 'https://sharecloudy.com';
@@ -266,7 +281,12 @@ async function extractJwPlayer(embedUrl) {
     /wurl\s*=\s*["']((?:https?:)?\/\/[^"']+)/i,
   ]);
   // Vidzy/fsvid servent un leurre `/troll/master.m3u8` a qui n'est pas leur lecteur.
-  if (!url || /\/troll\//.test(url)) return null;
+  if (!url || /\/troll\//.test(url)) {
+    if (voe.DEAD_PAGE.test(html)) throw Object.assign(new Error('video supprimee'), { deleted: true });
+    // Uqload refuse certaines videos aux IP de datacenter: ce n'est ni une panne ni une suppression.
+    if (/through a VPN, proxy or hosting network/i.test(html)) throw Object.assign(new Error('IP de datacenter refusee'), { reason: 'ip-bloquee' });
+    return null;
+  }
   return url.startsWith('//') ? `https:${url}` : url;
 }
 
@@ -365,7 +385,7 @@ async function extractVoeLocally(embedUrl) {
   const result = await voe.extract(embedUrl);
   if (!result.ok) {
     console.warn(`[extract:voe] rien a extraire de ${embedUrl}: ${result.reason}`);
-    return null;
+    return { ok: false, reason: result.reason === 'unavailable' ? 'deleted' : 'no-url-field' };
   }
 
   const url = config.STREAM_PROXY_ENABLED
@@ -445,6 +465,22 @@ async function extractDirectUrl(embedUrl, playerNameHint) {
     return { ok: false, reason: embeds.length ? 'no-url-field' : 'deleted', hoster };
   }
 
+  if (hoster === 'turboembed') {
+    try {
+      const result = await turbo.extract(embedUrl, BROWSER_UA);
+      extractBreaker.noteRecovery(hoster);
+      if (!result.ok) return { ...result, hoster };
+      // Playlists en `.txt`: sans cet indice, le proxy relaierait le master tel quel.
+      const spec = { headers: { accept: '*/*', origin: result.origin, referer: `${result.origin}/`, 'user-agent': BROWSER_UA }, playlistHints: ['.txt'] };
+      return { ok: true, url: config.STREAM_PROXY_ENABLED ? streamProxy.proxyUrl(result.url, spec) : result.url, hoster };
+    } catch (err) {
+      console.warn(`[extract:turboembed] echec pour ${embedUrl}: ${err.message}`);
+      const status = err.response?.status;
+      if (!status || status >= 500) extractBreaker.noteOutage(hoster);
+      return { ok: false, reason: 'http-error', hoster, status };
+    }
+  }
+
   // Veev et Byse: module dedie, CDN qui n'accepte que l'Origin/Referer du lecteur.
   if (hoster === 'veev' || hoster === 'byse') {
     const module_ = hoster === 'veev' ? veev : byse;
@@ -470,12 +506,38 @@ async function extractDirectUrl(embedUrl, playerNameHint) {
     }
   }
 
+  // fsvid, vidzy, DoodStream: empreinte TLS de Chrome (impit); Dood en plus via le NAS.
+  if (hoster === 'fsvid' || hoster === 'vidzy' || hoster === 'doodstream') {
+    const dood = hoster === 'doodstream';
+    try {
+      const result = dood ? await impitHosters.extractDood(embedUrl) : await impitHosters.extractPacked(embedUrl, unpackPacker);
+      extractBreaker.noteRecovery(hoster);
+      if (!result.ok) return { ...result, hoster };
+      const spec = {
+        headers: { accept: '*/*', origin: result.origin, referer: `${result.origin}/`, 'user-agent': BROWSER_UA },
+        // La video Dood est liee a l'IP qui a obtenu le lien: tout le flux passe par le tunnel.
+        ...(dood ? { playlistVia: 'SIMKL_PROXY_URL', allVia: true } : {}),
+        // fsvid/vidzy: la master n'est vraie qu'en TLS Chrome; variantes et segments, eux, passent.
+        // Et l'Accept-Encoding exact de Chrome, segments compris, sinon flux leurre.
+        ...(dood ? {} : { chromeTls: true, headers: { accept: '*/*', 'accept-encoding': 'gzip, deflate, br, zstd', origin: result.origin, referer: `${result.origin}/`, 'user-agent': BROWSER_UA } }),
+      };
+      return { ok: true, url: config.STREAM_PROXY_ENABLED ? streamProxy.proxyUrl(result.url, spec) : result.url, hoster };
+    } catch (err) {
+      console.warn(`[extract:${hoster}] echec pour ${embedUrl}: ${err.message}`);
+      if (err.deleted) return { ok: false, reason: 'deleted', hoster };
+      if (err.reason) return { ok: false, reason: err.reason, hoster };
+      const status = err.response?.status;
+      if (!status || status >= 500) extractBreaker.noteOutage(hoster);
+      return { ok: false, reason: 'http-error', hoster, status };
+    }
+  }
+
   if (hoster === 'voe') {
     try {
       const local = await extractVoeLocally(embedUrl);
       // Le service a repondu, avec ou sans flux: il n'est pas en panne.
       extractBreaker.noteRecovery(hoster);
-      return local || { ok: false, reason: 'no-url-field', hoster };
+      return { ...local, hoster: local.hoster || hoster };
     } catch (err) {
       console.warn(`[extract:voe] echec HTTP pour ${embedUrl}: ${err.message}`);
       const status = err.response?.status;
@@ -486,9 +548,10 @@ async function extractDirectUrl(embedUrl, playerNameHint) {
 
   try {
     if (JWPLAYER_HOSTERS.has(hoster) || hoster === 'streamorigin') {
-      const url = hoster === 'streamorigin' ? await extractStreamOrigin(embedUrl) : await extractJwPlayer(embedUrl);
+      const page = hoster === 'vidmoly' ? vidmolyPage(embedUrl) : embedUrl;
+      const url = hoster === 'streamorigin' ? await extractStreamOrigin(page) : await extractJwPlayer(page);
       extractBreaker.noteRecovery(hoster);
-      if (url) return { ok: true, url: proxyFromEmbed(url, embedUrl), hoster };
+      if (url) return { ok: true, url: proxyFromEmbed(url, page), hoster };
       console.warn(`[extract:${hoster}] aucune source trouvee dans le HTML de ${embedUrl}`);
       return { ok: false, reason: 'no-url-field', hoster };
     }
@@ -546,12 +609,14 @@ async function extractDirectUrl(embedUrl, playerNameHint) {
     console.warn(`[extract:${hoster}] aucune source trouvee dans le HTML de ${embedUrl}`);
     return { ok: false, reason: 'no-url-field', hoster };
   } catch (err) {
-    console.warn(`[extract:${hoster}] echec HTTP pour ${embedUrl}: ${err.message}`);
     const status = err.response?.status;
+    if (err.deleted || status === 404 || status === 410) return { ok: false, reason: 'deleted', hoster, status };
+    if (err.reason) return { ok: false, reason: err.reason, hoster };
+    console.warn(`[extract:${hoster}] echec HTTP pour ${embedUrl}: ${err.message}`);
     // Panne de service (5xx, timeout, reseau) vs refus portant sur cette video (4xx).
     if (!status || status >= 500) extractBreaker.noteOutage(hoster);
     return { ok: false, reason: 'http-error', hoster, status };
   }
 }
 
-module.exports = { detectHoster, hasLocalExtractor, extractDirectUrl, breakerState, LOCAL_EXTRACTORS, unpackPacker };
+module.exports = { vidmolyPage, detectHoster, hasLocalExtractor, extractDirectUrl, breakerState, LOCAL_EXTRACTORS, unpackPacker };
