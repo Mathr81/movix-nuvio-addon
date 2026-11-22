@@ -4,6 +4,7 @@ const express = require('express');
 const config = require('../core/config');
 const paths = require('../core/paths');
 const journal = require('../core/journal');
+const stats = require('../core/stats');
 const journalIndex = require('./journalIndex');
 const diagnostics = require('../diagnostics');
 const tmdb = require('../integrations/tmdb');
@@ -299,6 +300,16 @@ function router() {
   api.use(express.json());
 
   api.get('/overview', (_req, res) => send(res, overview()));
+  api.get('/stats', (req, res) => {
+    const days = Math.min(30, Math.max(1, Number.parseInt(req.query.days, 10) || 1));
+    const summary = stats.summary(days);
+    const breakers = { ...extractBreakerState(), ...probeBreakerState() };
+    const alerts = [
+      ...summary.alerts,
+      ...Object.entries(breakers).map(([key, text]) => ({ tone: 'warn', title: `Disjoncteur ouvert : ${key}`, detail: String(text) })),
+    ];
+    send(res, { ...summary, alerts, fileBytes: fileInfo(stats.FILE)?.size || 0 });
+  });
 
   api.get('/search', (req, res) => {
     const query = String(req.query.q || '').trim();

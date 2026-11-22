@@ -7,9 +7,11 @@ import { SyncPage } from './pages/sync.js';
 import { LogsPage } from './pages/logs.js';
 import { ChannelsPage } from './pages/channels.js';
 import { ConfigPage } from './pages/config.js';
+import { StatsPage } from './pages/stats.js';
 
 const ROUTES = [
   { path: '/', label: 'Santé', icon: 'activity', page: OverviewPage },
+  { path: '/stats', label: 'Stats', icon: 'gauge', page: StatsPage },
   { path: '/titre', label: 'Testeur', icon: 'search', page: TitlePage },
   { path: '/synchro', label: 'Synchro', icon: 'sync', page: SyncPage },
   { path: '/chaines', label: 'Chaînes', icon: 'tv', page: ChannelsPage },

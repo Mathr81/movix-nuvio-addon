@@ -7,6 +7,7 @@ const cache = require('../core/cache');
 const tmdbClient = require('../integrations/tmdb');
 const streamProxy = require('./streamProxy');
 const { probe, formatBitrate, formatSize } = require('./probe');
+const stats = require('../core/stats');
 
 const MAX_CONCURRENT_EXTRACTIONS = config.EXTRACT_CONCURRENCY;
 
@@ -269,11 +270,19 @@ function capPerSource(streams, max) {
 }
 
 /** Duree du titre en secondes, depuis TMDB (runtime film ou duree moyenne d'episode). */
-async function runtimeSeconds(type, tmdbId) {
+async function runtimeSeconds(type, tmdbId, season, episode) {
   const details = await cache.wrap(`meta:${type}:${tmdbId}`, config.CACHE_TTL_MS, config.CACHE_EMPTY_TTL_MS, () =>
     tmdbClient.details(type, tmdbId),
   );
-  const minutes = type === 'series' ? details.episode_run_time?.[0] : details.runtime;
+  let minutes = details.runtime;
+  if (type === 'series') {
+    // TMDB laisse `episode_run_time` vide sur la plupart des series: duree de l'episode lui-meme.
+    const seasonData = await cache
+      .wrap(`season:${tmdbId}:${season}`, config.CACHE_TTL_MS, config.CACHE_EMPTY_TTL_MS, () => tmdbClient.season(tmdbId, season))
+      .catch(() => null);
+    const ep = seasonData?.episodes?.find((e) => Number(e.episode_number) === Number(episode));
+    minutes = ep?.runtime || details.episode_run_time?.[0] || details.last_episode_to_air?.runtime;
+  }
   return Number(minutes) > 0 ? Number(minutes) * 60 : null;
 }
 
@@ -289,9 +298,30 @@ function withDeadline(promise, ms) {
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
-async function collectRawLinks({ tmdbId, type, season, episode }) {
+/**
+ * `report` (facultatif) recoit le chrono de chaque source, pour les statistiques: seul
+ * resolveStreams le passe, pour que les diagnostics /debug ne faussent pas les chiffres.
+ */
+async function collectRawLinks({ tmdbId, type, season, episode }, report = null) {
+  const timed = (s) => {
+    const started = Date.now();
+    return withDeadline(s.getStreams({ tmdbId, type, season, episode }), SOURCE_DEADLINE_MS).then(
+      (links) => {
+        const list = Array.isArray(links) ? links : [];
+        // `names`: libelles portes par ses liens ("Movix · Communaute" pour Links), pour
+        // rattacher chaque flux final a la source qui l'a produit.
+        report?.push({ n: s.name, ms: Date.now() - started, links: list.length, names: [...new Set(list.map((l) => l.sourceName))] });
+        return links;
+      },
+      (err) => {
+        const message = String(err?.message || err).slice(0, 160);
+        report?.push({ n: s.name, ms: Date.now() - started, links: 0, err: message, ...(message.startsWith('pas de reponse') ? { to: true } : {}) });
+        throw err;
+      },
+    );
+  };
   const [settled, original] = await Promise.all([
-    Promise.allSettled(sources.map((s) => withDeadline(s.getStreams({ tmdbId, type, season, episode }), SOURCE_DEADLINE_MS))),
+    Promise.allSettled(sources.map(timed)),
     originalLanguage(type, tmdbId),
   ]);
 
@@ -400,7 +430,10 @@ async function resolveStreams({ tmdbId, type, season, episode, wait = false, ref
   }
 
   const first = await cache.wrap(cacheKey, config.STREAM_TTL_MS, config.CACHE_EMPTY_TTL_MS, async () => {
-    const raw = await collectRawLinks({ tmdbId, type, season, episode });
+    const scanStarted = Date.now();
+    const sourceReport = [];
+    const extractReport = [];
+    const raw = await collectRawLinks({ tmdbId, type, season, episode }, sourceReport);
 
     const direct = raw.filter((r) => r.direct && r.url);
     const embeds = raw.filter((r) => !r.direct && r.url);
@@ -411,7 +444,15 @@ async function resolveStreams({ tmdbId, type, season, episode, wait = false, ref
     const unplayable = [];
     const serverOnly = [];
     const extracted = await mapLimit(embeds, MAX_CONCURRENT_EXTRACTIONS, async (item) => {
+      const extractStarted = Date.now();
       const result = await extractDirectUrl(item.url, item.player);
+      extractReport.push({
+        h: result.hoster || item.player || hostOf(item.url),
+        ok: !!result.ok,
+        ...(result.ok ? {} : { r: result.reason || 'echec' }),
+        ms: Date.now() - extractStarted,
+        s: item.sourceName,
+      });
       // On conserve la page d'embed: c'est elle que le CDN attend en Referer, pas sa
       // propre origine. Sans ca, la mesure de debit repart en 403.
       if (result.ok) return { ...item, url: result.url, hoster: result.hoster, embedUrl: item.url };
@@ -475,7 +516,7 @@ async function resolveStreams({ tmdbId, type, season, episode, wait = false, ref
     }
 
     // La duree sert a estimer le debit d'un fichier direct (taille / duree).
-    const durationSeconds = await runtimeSeconds(type, tmdbId).catch(() => null);
+    const durationSeconds = await runtimeSeconds(type, tmdbId, season, episode).catch(() => null);
 
     // Budget commun a TOUTE la phase de mesure. Une sonde lente n'est pas grave en soi;
     // ce qui l'est, c'est qu'elle retarde la liste entiere. Passe ce delai, les liens
@@ -538,6 +579,7 @@ async function resolveStreams({ tmdbId, type, season, episode, wait = false, ref
     else await measuring;
 
     const complete = measuring.then(() => {
+      recordScan({ type, tmdbId, season, episode, ms: Date.now() - scanStarted, src: sourceReport, ext: extractReport, slots });
       const finished = sortStreams([...slots, ...carried]);
       cache.set(cacheKey, finished, config.STREAM_TTL_MS);
       completing.delete(cacheKey);
@@ -569,7 +611,67 @@ async function resolveStreams({ tmdbId, type, season, episode, wait = false, ref
   return first;
 }
 
-async function buildStreams({ tmdbId, type, season, episode, refresh = false, group = null }) {
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return 'inconnu';
+  }
+}
+
+function titleOf(type, tmdbId) {
+  const meta = cache.get(`meta:${type}:${tmdbId}`);
+  return meta?.title || meta?.name || undefined;
+}
+
+function contentId(tmdbId, season, episode) {
+  return season != null ? `${tmdbId}:${season}:${episode}` : String(tmdbId);
+}
+
+/** Un scan termine, pour l'onglet Stats: ce que chaque source a rendu, et ce que ca valait. */
+function recordScan({ type, tmdbId, season, episode, ms, src, ext, slots }) {
+  const owner = new Map();
+  for (const run of src) for (const name of run.names || []) owner.set(name, run.n);
+  stats.record({
+    k: 'scan',
+    type,
+    id: contentId(tmdbId, season, episode),
+    title: titleOf(type, tmdbId),
+    ms,
+    src: src.map(({ names, ...run }) => run),
+    ext: ext.map((e) => ({ ...e, s: owner.get(e.s) || e.s })),
+    st: slots.map((r) => ({
+      s: owner.get(r.sourceName) || r.sourceName,
+      h: r.hoster || r.player || undefined,
+      ht: r.height || undefined,
+      br: r.bitrate || undefined,
+      est: r.bitrateEstimated || undefined,
+      lang: r.lang || undefined,
+      unr: r.unreachable || undefined,
+      ext: r.externalUrl ? 1 : undefined,
+    })),
+  });
+}
+
+async function buildStreams(args) {
+  const started = Date.now();
+  const { tmdbId, type, season, episode, refresh = false, group = null } = args;
+  const hit = !refresh && cache.get(`resolved:${type}:${tmdbId}:${season ?? '-'}:${episode ?? '-'}`) !== undefined;
+  const streams = await buildStreamsInner(args);
+  stats.record({
+    k: 'req',
+    type,
+    id: contentId(tmdbId, season, episode),
+    title: titleOf(type, tmdbId),
+    ms: Date.now() - started,
+    n: streams.length,
+    hit,
+    ...(group ? { g: group } : {}),
+  });
+  return streams;
+}
+
+async function buildStreamsInner({ tmdbId, type, season, episode, refresh = false, group = null }) {
   const [enriched, original] = await Promise.all([
     resolveStreams({ tmdbId, type, season, episode, refresh }),
     group ? originalLanguage(type, tmdbId) : null,

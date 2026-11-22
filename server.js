@@ -181,7 +181,7 @@ app.get('/debug/extract/:type/:id', (req, res) =>
 
 // Diagnostic de la mesure de debit: ce que la sonde a REELLEMENT obtenu par lien.
 app.get('/debug/streams/:type/:id', (req, res) =>
-  sendDiagnostic(res, diagnostics.streams(req.params.type, req.params.id)),
+  sendDiagnostic(res, diagnostics.streams(req.params.type, req.params.id, { refresh: !!req.query.refresh })),
 );
 
 // Etat du registre d'addons: lesquels sont charges, lesquels sont ecartes et pourquoi.
