@@ -10,4 +10,6 @@ module.exports = [
   require('./voirdrama'),
   require('./kisskh'),
   require('./swiftflux'),
+  require('./vodix'),
+  require('./animesama'),
 ];

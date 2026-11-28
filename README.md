@@ -598,7 +598,12 @@ convertie (nombre de répliques), et les langues fournies par les sources.
 `.mp4` sont directement jouables), `Coflix`, `FrenchStream`, `FStream`, `Wiflix`,
 `Cpasmal`, `1jour1film`, `Voirdrama` (séries asiatiques), `KissKH` (dramas et films
 asiatiques, films **et** séries), `SwiftFlux` (fichiers MP4 directs de SwiftFlow, servis
-par le proxy avec le Referer Movix qu'exige leur CDN).
+par le proxy avec le Referer Movix qu'exige leur CDN),
+`Vodix` (les vidéos hébergées par Movix lui-même : HLS jusqu'à la 4K, sous-titres
+fournis ; preuve de travail SHA-256 résolue par l'addon, manifeste lié à l'IP du VPS donc
+toujours proxifié) et `Anime-Sama` (titres du genre Animation seulement : l'épisode TMDB
+est relié à la saga/épisode d'anime-sama, par saison quand les découpages coïncident,
+sinon par numéro absolu — cf. `matchEpisode` dans `src/sources/animesama.js`).
 
 `KissKH` se distingue sur deux points : l'URL renvoyée est **déjà proxifiée** par le site
 et pointe sur un master HLS — rien à extraire — et la réponse porte **ses propres
@@ -674,6 +679,7 @@ rendaient plus rien, indépendamment de l'extraction :
 | `FrenchStream` | `player_links` | `series[].seasons[].episodes[].versions` |
 | `Voirdrama` | — | `data` (tableau plat, champ `link`) |
 | `Links` | `data.links` + `m3u8ByPlayer` | idem |
+| `Anime-Sama` | `streaming_links` (chaînes brutes) + `m3u8ByPlayer` | idem |
 
 Deux cas où Movix ne résout rien, par conception :
 
