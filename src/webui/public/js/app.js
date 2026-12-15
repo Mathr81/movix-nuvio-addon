@@ -33,6 +33,12 @@ function ThemeToggle() {
   </button>`;
 }
 
+// Sans WEBUI_PASSWORD (ou en local), il n'y a pas de session: le bouton ramene a la page de connexion.
+async function logout() {
+  await fetch('logout', { method: 'POST' }).catch(() => {});
+  location.replace('login');
+}
+
 function App() {
   const route = useHashRoute();
   const current = ROUTES.find((r) => r.path === route.path) || ROUTES[0];
@@ -56,7 +62,10 @@ function App() {
           </a>`,
         )}
       </nav>
-      <div class="sidebar-foot"><${ThemeToggle} /></div>
+      <div class="sidebar-foot">
+        <${ThemeToggle} />
+        <button class="nav-item theme-toggle" onClick=${logout} title="Se déconnecter"><${Icon} name="logOut" /><span>Déconnexion</span></button>
+      </div>
     </aside>
     <main class="main">
       <${Page} key=${current.path} params=${route.params} />

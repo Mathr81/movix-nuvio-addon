@@ -18,6 +18,10 @@ export async function api(path, { method = 'GET', body, query } = {}) {
   } catch {
     // corps vide ou non JSON
   }
+  // Session expiree ou mot de passe change: retour a la page de connexion, puis ici.
+  if (response.status === 401 && data?.login) {
+    location.replace(`${data.login}?next=${encodeURIComponent(location.pathname + location.hash)}`);
+  }
   if (!response.ok) {
     const error = new Error(data?.error || `HTTP ${response.status}`);
     error.status = response.status;

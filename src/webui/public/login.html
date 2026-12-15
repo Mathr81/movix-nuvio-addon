@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Connexion · Movix addon</title>
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#090a0f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f5f6fa" media="(prefers-color-scheme: light)" />
+    <meta name="robots" content="noindex" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238b7bff'/%3E%3Cstop offset='1' stop-color='%234fd1c5'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M12 9l11 7-11 7z' fill='white'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+    <script>
+      try {
+        const theme = JSON.parse(localStorage.getItem('movix-ui:theme') || '"system"');
+        if (theme !== 'system') document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
+    <style>
+      /* Memes jetons que styles.css (servi seulement une fois connecte). */
+      :root {
+        --bg: #f5f6fa; --surface: #ffffff; --surface-2: #f3f4f8; --border: rgba(20, 24, 40, 0.1);
+        --text: #141722; --muted: #6a7184; --accent: #6a55f5; --accent-2: #0fb5a6;
+        --accent-soft: rgba(106, 85, 245, 0.16); --error: #d43d3d; --error-soft: rgba(212, 61, 61, 0.1);
+        --glow-1: rgba(106, 85, 245, 0.14); --glow-2: rgba(20, 184, 166, 0.1);
+        --shadow: 0 1px 2px rgba(20, 24, 40, 0.04), 0 24px 60px rgba(20, 24, 40, 0.12);
+        color-scheme: light;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg: #090a0f; --surface: #111319; --surface-2: #171a22; --border: rgba(255, 255, 255, 0.09);
+          --text: #eceef4; --muted: #8a90a0; --accent: #9384ff; --accent-2: #4fd1c5;
+          --accent-soft: rgba(147, 132, 255, 0.2); --error: #f27272; --error-soft: rgba(242, 114, 114, 0.13);
+          --glow-1: rgba(139, 123, 255, 0.2); --glow-2: rgba(79, 209, 197, 0.1);
+          --shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 30px 80px rgba(0, 0, 0, 0.55);
+          color-scheme: dark;
+        }
+      }
+      :root[data-theme='dark'] {
+        --bg: #090a0f; --surface: #111319; --surface-2: #171a22; --border: rgba(255, 255, 255, 0.09);
+        --text: #eceef4; --muted: #8a90a0; --accent: #9384ff; --accent-2: #4fd1c5;
+        --accent-soft: rgba(147, 132, 255, 0.2); --error: #f27272; --error-soft: rgba(242, 114, 114, 0.13);
+        --glow-1: rgba(139, 123, 255, 0.2); --glow-2: rgba(79, 209, 197, 0.1);
+        --shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 30px 80px rgba(0, 0, 0, 0.55);
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        background: radial-gradient(900px 520px at 80% -10%, var(--glow-1), transparent 60%),
+          radial-gradient(800px 480px at -10% 110%, var(--glow-2), transparent 60%), var(--bg);
+        color: var(--text);
+        display: grid; place-items: center;
+        padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--border);
+        border-radius: 20px; padding: 36px 30px 30px; box-shadow: var(--shadow);
+        animation: rise 0.35s ease-out both;
+      }
+      @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+      @media (prefers-reduced-motion: reduce) { main { animation: none; } }
+      .logo {
+        width: 52px; height: 52px; border-radius: 15px; display: grid; place-items: center; margin-bottom: 22px;
+        background: linear-gradient(135deg, #8b7bff, #4fd1c5); box-shadow: 0 10px 30px var(--accent-soft);
+      }
+      h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 6px; }
+      p.lead { margin: 0 0 26px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+      label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+      .field { position: relative; }
+      input {
+        width: 100%; font: inherit; font-size: 16px; color: var(--text); background: var(--surface-2);
+        border: 1px solid var(--border); border-radius: 11px; padding: 13px 48px 13px 14px; outline: none;
+        transition: border-color 0.15s, box-shadow 0.15s;
+      }
+      input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+      .reveal {
+        position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px;
+        border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer;
+        display: grid; place-items: center;
+      }
+      .reveal:hover { color: var(--text); background: var(--border); }
+      .reveal:focus-visible, button[type='submit']:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .error {
+        margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; font-size: 13px;
+        color: var(--error); background: var(--error-soft);
+      }
+      .error:empty { display: none; }
+      button[type='submit'] {
+        width: 100%; margin-top: 20px; font: inherit; font-weight: 600; font-size: 15px; color: #fff;
+        border: 0; border-radius: 11px; padding: 13px; cursor: pointer;
+        background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, var(--accent-2)));
+        box-shadow: 0 8px 22px var(--accent-soft); transition: filter 0.15s, transform 0.05s;
+      }
+      button[type='submit']:hover { filter: brightness(1.08); }
+      button[type='submit']:active { transform: translateY(1px); }
+      button[type='submit']:disabled { opacity: 0.6; cursor: progress; }
+      .foot { margin-top: 18px; text-align: center; font-size: 12px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="logo" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="#fff" /></svg>
+      </div>
+      <h1>Movix addon</h1>
+      <p class="lead">Connecte-toi pour ouvrir le tableau de bord. La session reste ouverte sur cet appareil.</p>
+      <form id="form" novalidate>
+        <label for="password">Mot de passe</label>
+        <div class="field">
+          <input id="password" name="password" type="password" autocomplete="current-password" required autofocus />
+          <button class="reveal" type="button" id="reveal" aria-label="Afficher le mot de passe" aria-pressed="false">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+          </button>
+        </div>
+        <p class="error" id="error" role="alert" aria-live="polite"></p>
+        <button type="submit" id="submit">Se connecter</button>
+      </form>
+      <p class="foot">Mot de passe : <code>WEBUI_PASSWORD</code> dans le .env</p>
+    </main>
+    <script>
+      const form = document.getElementById('form');
+      const input = document.getElementById('password');
+      const error = document.getElementById('error');
+      const submit = document.getElementById('submit');
+      const reveal = document.getElementById('reveal');
+      reveal.addEventListener('click', () => {
+        const shown = input.type === 'text';
+        input.type = shown ? 'password' : 'text';
+        reveal.setAttribute('aria-pressed', String(!shown));
+        reveal.setAttribute('aria-label', shown ? 'Afficher le mot de passe' : 'Masquer le mot de passe');
+        input.focus();
+      });
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!input.value) return input.focus();
+        submit.disabled = true;
+        error.textContent = '';
+        try {
+          const next = new URLSearchParams(location.search).get('next') || '/ui/';
+          const res = await fetch('/ui/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: input.value, next }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          location.replace(data.next || '/ui/');
+        } catch (err) {
+          error.textContent = err.message.charAt(0).toUpperCase() + err.message.slice(1);
+          input.select();
+          submit.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

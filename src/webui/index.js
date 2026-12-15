@@ -1,9 +1,9 @@
-const crypto = require('crypto');
 const path = require('path');
 const express = require('express');
 const config = require('../core/config');
 const logBuffer = require('./logBuffer');
 const api = require('./api');
+const auth = require('./auth');
 
 /**
  * WebUI, servie sous `/ui`: fichiers statiques (Preact + htm vendorises, aucune etape
@@ -12,32 +12,19 @@ const api = require('./api');
  */
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
-function sameSecret(given, expected) {
-  const a = crypto.createHash('sha256').update(given).digest();
-  const b = crypto.createHash('sha256').update(expected).digest();
-  return crypto.timingSafeEqual(a, b);
-}
-
-// HTTP Basic: le navigateur gere seul la saisie et la memorisation, y compris pour le
-// flux SSE des logs (EventSource ne sait pas poser d'en-tete lui-meme). Le nom
-// d'utilisateur est libre, seul le mot de passe compte.
-function basicAuth(req, res, next) {
-  const header = req.headers.authorization || '';
-  if (header.startsWith('Basic ')) {
-    const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
-    const password = decoded.slice(decoded.indexOf(':') + 1);
-    if (sameSecret(password, config.WEBUI_PASSWORD)) return next();
-  }
-  res.setHeader('WWW-Authenticate', 'Basic realm="Movix addon", charset="UTF-8"');
-  res.status(401).type('text/plain').send('authentification requise');
-}
-
 function mount(app) {
+  // Routes d'administration hors /ui: diagnostic et ecritures vers les comptes (push, auth).
+  // Gardees meme sans WebUI.
+  for (const prefix of ['/debug', '/hub', '/simkl', '/nuvio', '/trakt']) app.use(prefix, auth.requireAuth);
   if (!config.WEBUI_ENABLED) return;
   logBuffer.setCapacity(config.WEBUI_LOG_LINES);
 
   const ui = express.Router();
-  if (config.WEBUI_PASSWORD) ui.use(basicAuth);
+  // Avant la garde: la page de connexion et ses deux routes.
+  ui.get('/login', (_req, res) => res.sendFile(auth.LOGIN_PAGE));
+  ui.post('/login', express.json({ limit: '2kb' }), auth.login);
+  ui.post('/logout', auth.logout);
+  ui.use(auth.requireAuth);
   ui.use('/api', api.router());
   ui.use(express.static(PUBLIC_DIR, { index: 'index.html', maxAge: 0 }));
 
