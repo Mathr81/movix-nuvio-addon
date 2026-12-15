@@ -104,3 +104,10 @@ test('Earnvids et ses domaines anonymes ont un extracteur local', () => {
   assert.strictEqual(detectHoster('https://callistanise.com/v/abc'), 'earnvids');
   assert.ok(hasLocalExtractor('https://smoothpre.com/embed/abc'));
 });
+
+test('Stream Origin: flux lu dans les donnees de la page, echappees ou non', () => {
+  const { streamOriginUrl } = require('../src/streaming/hosterExtract');
+  assert.strictEqual(streamOriginUrl('"file_code":"x","hls":"","mp4":""'), null);
+  assert.strictEqual(streamOriginUrl('\\"hls\\":\\"https://cdn.example/v/master.m3u8?t=1\\u0026e=2\\",\\"mp4\\":\\"\\"'), 'https://cdn.example/v/master.m3u8?t=1&e=2');
+  assert.strictEqual(streamOriginUrl('"hls":"","mp4":"https://cdn.example/v.mp4"'), 'https://cdn.example/v.mp4');
+});

@@ -330,21 +330,21 @@ async function resolveFileHash(embedUrl) {
 }
 
 /**
- * Stream Origin (embedorigin.cc/e/<code>): la page est une appli Next.js vide, le lecteur
- * lit `GET /app/v1/play/<code>?embed=1` sur le domaine de l'embed (JSON en clair, 2026-11).
- * `null` = video supprimee.
+ * Stream Origin (embedorigin.cc/e/<code>): `GET /app/v1/play/<code>` a disparu (404, 2026-12).
+ * Les donnees du lecteur sont desormais dans la page (flux RSC de Next.js, guillemets
+ * echappes): `"hls":"..."` ou `"mp4":"..."`. Vides = rien a lire (meme dans un iframe, le
+ * lecteur ne charge alors aucun flux): `null`, compte comme supprime.
  */
 async function extractStreamOrigin(embedUrl) {
-  const { origin, pathname } = new URL(embedUrl);
-  // Le lecteur ne garde que les 12 premiers caracteres du code (`/^[a-z0-9]{12}/`).
-  const code = pathname.split('/').filter(Boolean).pop()?.match(/^[a-z0-9]{12}/i)?.[0];
-  if (!code) return null;
-  const { data } = await axios.get(`${origin}/app/v1/play/${code}?embed=1`, {
-    timeout: 8000,
-    validateStatus: (status) => status < 500,
-    headers: { 'User-Agent': BROWSER_UA, Referer: embedUrl },
-  });
-  return [data?.hls, data?.mp4].find((url) => typeof url === 'string' && /^https?:\/\//.test(url)) || null;
+  return streamOriginUrl(await fetchEmbedHtml(embedUrl, embedUrl));
+}
+
+function streamOriginUrl(html) {
+  for (const key of ['hls', 'mp4']) {
+    const value = new RegExp(`\\\\?"${key}\\\\?"\\s*:\\s*\\\\?"(https?:[^"]+?)\\\\?"`).exec(html)?.[1];
+    if (value) return value.replace(/\\u0026/g, '&');
+  }
+  return null;
 }
 
 /**
@@ -653,4 +653,5 @@ async function extractDirectUrl(embedUrl, playerNameHint) {
   }
 }
 
-module.exports = { vidmolyPage, detectHoster, hasLocalExtractor, extractDirectUrl, breakerState, LOCAL_EXTRACTORS, unpackPacker };
+module.exports = {
+  streamOriginUrl, vidmolyPage, detectHoster, hasLocalExtractor, extractDirectUrl, breakerState, LOCAL_EXTRACTORS, unpackPacker };
