@@ -11,11 +11,10 @@ const northlive = require('../livetv/northlive');
  * Chaque source sait faire deux choses: LISTER ses flux (un libelle brut et de quoi le
  * retrouver) et en RESOUDRE un en URL jouable, a la demande. La resolution est separee du
  * listing parce qu'une URL de direct ne se garde pas: celle de Vavoo porte un jeton qui
- * tourne, celle de l'IPTV une signature datee. La playlist ne contient donc jamais ces
+ * tourne, celle de NorthLive un jeton de lecture. La playlist ne contient donc jamais ces
  * URLs, seulement un lien vers notre route `play`, qui resout au moment de zapper.
  *
  *   vavoo   HLS gratuit, trois fournisseurs (.s/.b/.c) derriere un catalogue par pays.
- *   xtream  bouquet "IPTV web" de Movix, reserve aux VIP, servi signe par proxiesembed.
  *   northlive  lecteur web de Movix (catalogues `northlive_*`), converti en HLS par
  *           livetv/northlive.js. Couvre des chaines absentes de Vavoo (TF1...).
  *   m3u     playlists tierces (IPTV_EXTRA_M3U), deja porteuses d'URLs directes.
@@ -25,9 +24,8 @@ const LIST_TIMEOUT_MS = 20000;
 const RESOLVE_TIMEOUT_MS = 10000;
 
 // Movix garde lui-meme une minute la resolution Vavoo: inutile de la tenir plus longtemps,
-// son jeton vieillit. La signature IPTV vaut 24 h, on en reprend une toutes les heures.
+// son jeton vieillit.
 const VAVOO_RESOLVE_TTL_MS = 45 * 1000;
-const XTREAM_RESOLVE_TTL_MS = 60 * 60 * 1000;
 
 // --- Vavoo -------------------------------------------------------------------
 
@@ -73,51 +71,6 @@ async function listVavoo() {
 async function resolveVavoo(entry) {
   return cache.wrap(`iptv:resolve:${entry.sid}`, VAVOO_RESOLVE_TTL_MS, 5000, async () => {
     const { data } = await mainApi.get(`/api/livetv/stream/tv/vavoo_${encodeURIComponent(entry.ref)}`, {
-      timeout: RESOLVE_TIMEOUT_MS,
-    });
-    return data?.streams?.[0]?.url || null;
-  });
-}
-
-// --- IPTV Xtream (VIP) ---------------------------------------------------------
-
-function wantedXtreamCategory(name) {
-  const prefixes = config.IPTV_XTREAM_PREFIXES;
-  if (prefixes.includes('*')) return true;
-  // `FR | KIDS TV`, `FR: ...`: le prefixe est un mot entier en tete de libelle.
-  const head = String(name || '').trim().toUpperCase();
-  return prefixes.some((prefix) => new RegExp(`^${prefix.toUpperCase().replace(/[^A-Z0-9]/g, '')}\\b`).test(head));
-}
-
-async function listXtream() {
-  if (!config.VIP_ACCESS_KEY || config.IPTV_XTREAM_PREFIXES.length === 0) return [];
-
-  const { data } = await mainApi.get('/api/livetv/iptv/categories', { timeout: LIST_TIMEOUT_MS });
-  const categories = (data?.categories || []).filter((row) => wantedXtreamCategory(row.category_name));
-
-  const out = [];
-  for (const category of categories) {
-    const res = await mainApi.get(`/api/livetv/iptv/streams/${encodeURIComponent(category.category_id)}`, {
-      timeout: LIST_TIMEOUT_MS,
-    });
-    for (const row of res.data?.streams || []) {
-      if (!row?.stream_id || !row.name) continue;
-      out.push({
-        source: 'xtream',
-        sid: `x${row.stream_id}`,
-        ref: String(row.stream_id),
-        label: row.name,
-        logo: '',
-        hints: [category.category_name],
-      });
-    }
-  }
-  return out;
-}
-
-async function resolveXtream(entry) {
-  return cache.wrap(`iptv:resolve:${entry.sid}`, XTREAM_RESOLVE_TTL_MS, 5000, async () => {
-    const { data } = await mainApi.get(`/api/livetv/iptv/stream-url/${encodeURIComponent(entry.ref)}`, {
       timeout: RESOLVE_TIMEOUT_MS,
     });
     return data?.streams?.[0]?.url || null;
@@ -225,7 +178,6 @@ async function listExtra() {
 
 const SOURCES = {
   vavoo: { label: 'Vavoo', list: listVavoo, resolve: resolveVavoo },
-  xtream: { label: 'IPTV', list: listXtream, resolve: resolveXtream },
   northlive: { label: 'NorthLive', list: listNorthlive, resolve: resolveNorthlive },
   m3u: { label: 'M3U', list: listExtra, resolve: async (entry) => entry.ref },
 };

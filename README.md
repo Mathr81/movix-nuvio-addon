@@ -141,7 +141,7 @@ src/
 | `catalog` | Accueil façon Netflix : ~25 rangées par type (Ma liste, Recommandé pour toi, Tendances, Nouveautés, Sur Netflix / Prime / Disney+…, rangées thématiques), **sans aucun doublon entre rangées**, classées selon tes goûts, défilement sans fin ; recherche et filtre par genre |
 | `meta` | Fiches complètes, épisodes par saison, casting, genres |
 | `stream` | Agrégation des sources Movix + addons autonomes ; les m3u8 sont résolues par Movix (`?resolve=1`, clé VIP) et complétées par les extracteurs locaux |
-| `catalog`/`meta`/`stream` en `tv` | [TV en direct](#tv-en-direct) relayée depuis Movix (Vavoo, M3U locale, IPTV VIP) |
+| `catalog`/`meta`/`stream` en `tv` | [TV en direct](#tv-en-direct) relayée depuis Movix (Vavoo, M3U locale, NorthLive) |
 | `/iptv/<jeton>/playlist.m3u`, API Xtream | [Playlist IPTV](#playlist-iptv-m3u--xtream--guide) : chaînes fusionnées + guide, pour lecteur IPTV |
 | `subtitles` | vdrk puis OpenSubtitles en repli, nettoyés et servis en WebVTT (KissKH fournit les siens, rattachés au flux) |
 
@@ -192,6 +192,24 @@ apparaissent, alimentées par les mêmes données que le site (`/api/sync`) :
 > nativement et savent replacer le curseur, la doubler ici revenait à proposer une rangée
 > moins capable que celle d'à côté — et à surcharger les libellés. Les titres sont donc
 > rendus tels quels.
+
+### Partage avec des proches
+
+Un lien d'addon par proche, déclaré dans `.env` (`GUESTS=marie:<jeton>,papa:<jeton>`, jeton
+généré par `openssl rand -hex 16`), à installer tel quel dans Nuvio/Stremio :
+
+```
+<PUBLIC_URL>/p/<jeton>/manifest.json
+```
+
+Le proche profite de ta clé VIP, mais de **rien de ton compte** : pas de *Ma liste*, de
+*Favoris* ni de recommandations, et un accueil neutre (ni classé selon tes goûts, ni
+privé de tes titres déjà vus). Tous les flux arrivent sur ce seul lien, même avec
+`STREAM_SPLIT_BY_LANG`. Seules les routes d'addon répondent sous `/p/<jeton>/` ; un jeton
+inconnu renvoie 404. Retirer l'entrée puis redémarrer coupe l'accès.
+
+> Le hub et la WebUI ne sont pas concernés, mais `/ui` reste joignable à la même adresse :
+> protège-la par `WEBUI_PASSWORD` avant de donner le domaine.
 
 ### Push vers Nuvio Sync (bibliothèque, vus, reprise de lecture)
 
@@ -753,7 +771,6 @@ que l'addon prend à la place du site :
 |---|---|---|
 | `vavoo_` | HLS brut, gratuit, sans clé | ✅ |
 | `tvmio-` | playlist M3U locale du serveur | ✅ |
-| `iptv_` | Xtream, **réservé aux VIP** (403 sans clé) | ✅ |
 | `match_` | rencontres sportives FCTV, en playlist HLS servie par Mainapi | ✅ |
 | `streamed_` | rencontres Streamed : embed `embed.st`, converti en flux natif | ✅ avec clé VIP |
 | `northlive_` | lecteur en iframe, converti en HLS par l'addon (jeton de lecture) | ✅ via le proxy de flux |
@@ -797,7 +814,7 @@ les **mêmes chaînes à un lecteur IPTV** (TiviMate, IPTV Smarters, VLC, Kodi, 
 indépendamment de `LIVETV_ENABLED`.
 
 **Fusion** — Vavoo annonce ~1000 lignes pour la France (trois fournisseurs `.s`/`.b`/`.c`,
-plusieurs définitions, des secours), le bouquet IPTV VIP ~400 de plus. `names.js` sépare,
+plusieurs définitions, des secours), NorthLive ~600 de plus. `names.js` sépare,
 dans chaque libellé, ce qui identifie la chaîne de ce qui décrit le flux
 (`Fr: TF1 FHD`, `TF 1 ULTRA 4K .c` → chaîne `tf1`, définitions 1080 et 2160), et
 `lineup.js` en fait **une entrée par chaîne** portant tous ses flux. Résultat courant :
@@ -805,13 +822,12 @@ dans chaque libellé, ce qui identifie la chaîne de ce qui décrit le flux
 
 **Classement des flux d'une chaîne** — flux forcé à la main, puis vivants avant morts,
 permanents avant secours et « événement », puis selon `IPTV_RANK_BY` : `source` (défaut)
-met la source préférée d'abord (`IPTV_SOURCE_ORDER`, l'IPTV VIP en tête), `quality` la
+met la source préférée d'abord (`IPTV_SOURCE_ORDER`), `quality` la
 meilleure définition d'abord.
 
 | Source | Contenu | Réglage |
 |---|---|---|
 | Vavoo | HLS gratuit, groupes par pays | `IPTV_VAVOO_GROUPS` (défaut `france,france-sport`) |
-| IPTV web (Xtream) | bouquet **VIP**, signé par proxiesembed | `IPTV_XTREAM_PREFIXES` (défaut `FR`) |
 | NorthLive | lecteur web de Movix converti en HLS (TF1 et d'autres chaînes absentes de Vavoo) | toujours actif |
 | M3U tierces | n'importe quelle playlist | `IPTV_EXTRA_M3U=Nom\|URL\|PREFIXE` |
 
@@ -827,10 +843,9 @@ cible** (revalidée une fois par minute) : en changer en cours de lecture casser
 continuité des segments. `IPTV_CHECK_STREAMS=false` coupe le test,
 `IPTV_MAX_QUALITY=1080` relègue la 4K en dernier recours.
 
-Le bouquet IPTV sert ses chaînes **à la demande** : une chaîne que personne ne regarde met
-3 à 11 s à rendre sa première playlist, puis répond en 400 ms. Au zap on lui laisse
-`IPTV_XTREAM_WAIT_MS` (6 s) avant de basculer sur le flux suivant ; la ronde, elle, attend
-15 s et réessaie une fois avant de déclarer un flux mort.
+NorthLive relaie chaque playlist par son `tv_proxy.php`, lent au réveil : on lui laisse
+15 s au zap comme à la ronde. Les autres sources ont `IPTV_CHECK_TIMEOUT_MS` (4 s) ; la
+ronde réessaie une fois avant de déclarer un flux mort.
 
 **Ronde de santé et définition mesurée** (`health.js`) — toutes les `IPTV_SWEEP_MS` (6 h),
 chaque flux est résolu et testé ; ffprobe lit la taille réelle de l'image (une fois par

@@ -33,9 +33,9 @@ async function get(url, { referer, viaNas } = {}) {
   return { text, url: res.url || url };
 }
 
-/** Texte brut d'une URL avec l'empreinte Chrome, en-tetes donnes (proxy de flux). */
-async function fetchText(url, headers = {}) {
-  const res = await client(false).fetch(url, { headers });
+/** Texte brut d'une URL avec l'empreinte Chrome, en-tetes donnes (proxy de flux, Vodix). */
+async function fetchText(url, headers = {}, { method = 'GET', body } = {}) {
+  const res = await client(false).fetch(url, { method, headers, ...(body ? { body } : {}) });
   return { status: res.status, text: await res.text() };
 }
 
@@ -74,6 +74,8 @@ function doodVideoUrl(base, token, now = Date.now()) {
 async function extractDood(embedUrl) {
   let page = await get(embedUrl, { referer: `${new URL(embedUrl).origin}/`, viaNas: true });
   let pass = doodPass(page.text);
+  // Depuis 2026-12, Dood pose un captcha Turnstile avant la lecture: rien a lire sans humain.
+  if (!pass && /turnstile/i.test(page.text)) return { ok: false, reason: 'captcha' };
   if (!pass) {
     // Miroirs: la page d'accueil n'est qu'un cadre vers le vrai lecteur.
     const iframe = page.text.match(/<iframe[^>]*\ssrc=["']([^"']+)["']/i)?.[1];

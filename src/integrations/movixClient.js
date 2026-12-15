@@ -27,6 +27,8 @@ function spoofedHeaders() {
     Origin: config.SPOOFED_ORIGIN,
     Referer: `${config.SPOOFED_ORIGIN}/`,
     'User-Agent': DEFAULT_UA,
+    // Cloudflare (dec. 2026) bloque en 403 toute requete HTTP/1.1 sans Sec-Fetch-Mode; axios ne parle que HTTP/1.1.
+    'Sec-Fetch-Mode': 'cors',
     ...(config.VIP_ACCESS_KEY ? { 'x-access-key': config.VIP_ACCESS_KEY } : {}),
   };
 }

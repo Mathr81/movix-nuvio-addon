@@ -104,7 +104,7 @@ async function pick(channel, { fresh = false } = {}) {
   const first = ranked[0];
   // L'IPTV n'est jamais cru sur parole: vivant il y a dix minutes, il peut etre rendormi
   // (cf. health.timeoutFor) et faire attendre le lecteur plus qu'il ne le tolere.
-  const trusted = first && first.source !== 'xtream' && first.ok === true && Date.now() - (first.checkedAt || 0) < TRUST_MS;
+  const trusted = first && first.ok === true && Date.now() - (first.checkedAt || 0) < TRUST_MS;
   if (!fresh && trusted) {
     const url = await attempt(first, { trust: true });
     if (url) {

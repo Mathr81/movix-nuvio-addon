@@ -1,8 +1,8 @@
 const crypto = require('crypto');
-const axios = require('axios');
 const config = require('../core/config');
 const { mainApi } = require('../integrations/movixClient');
 const streamProxy = require('../streaming/streamProxy');
+const { fetchText } = require('../streaming/hosterImpit');
 const log = require('../core/log');
 
 /**
@@ -17,6 +17,8 @@ const log = require('../core/log');
  *
  * Vodix refuse (403) un Origin hors des domaines Movix: on rejoue SPOOFED_ORIGIN, comme
  * pour la Main API. Le manifeste etant lie a l'IP du VPS, tout passe par notre proxy.
+ * Cloudflare refuse aussi (403) l'empreinte TLS de Node sur vodix.top: defi, echange et
+ * playlists passent par impit (Chrome). Les segments, sur un autre CDN, n'en ont pas besoin.
  */
 const MAX_SOURCES = 8; // comme le site
 const MAX_BITS = 24; // au-dela, le calcul bloquerait la fiche (le site plafonne a 32)
@@ -58,15 +60,25 @@ async function solve(challenge, bits) {
   }
 }
 
+/** JSON d'une URL de vodix.top, en TLS Chrome. */
+async function getJson(url, headers, init) {
+  const { status, text } = await fetchText(url, headers, init);
+  if (status >= 400) throw new Error(`Request failed with status code ${status}`);
+  return JSON.parse(text);
+}
+
 async function manifest(base, code) {
-  const headers = { Origin: origin() };
+  const headers = { Origin: origin(), Referer: `${origin()}/` };
   const gateUrl = sameOrigin(base, `/e/${code}/challenge`);
-  const { data: gate } = await axios.get(gateUrl.href, { headers, timeout: 10000 });
+  const gate = await getJson(gateUrl.href, headers);
   const exchange = gate?.url && sameOrigin(base, gate.url);
   if (!gate?.challenge || !exchange) throw new Error('defi illisible');
   if (Number(gate.bits) > MAX_BITS) throw new Error(`defi trop couteux (${gate.bits} bits)`);
   const nonce = await solve(gate.challenge, gate.bits);
-  const { data: answer } = await axios.post(exchange.href, { challenge: gate.challenge, nonce }, { headers, timeout: 10000 });
+  const answer = await getJson(exchange.href, { ...headers, 'Content-Type': 'application/json' }, {
+    method: 'POST',
+    body: JSON.stringify({ challenge: gate.challenge, nonce }),
+  });
   const url = answer?.url && sameOrigin(base, answer.url);
   if (!url) throw new Error('reponse sans adresse de lecture');
   return url;
@@ -79,7 +91,7 @@ const playHeaders = () => ({ referer: `${origin()}/` });
 async function subtitles(manifestUrl) {
   const lists = await Promise.all(
     ['subtitles.json', 'external-subtitles'].map((name) =>
-      axios.get(new URL(name, manifestUrl).href, { headers: playHeaders(), timeout: 8000 }).then((r) => r.data, () => null),
+      getJson(new URL(name, manifestUrl).href, playHeaders()).catch(() => null),
     ),
   );
   const tracks = lists
@@ -91,7 +103,7 @@ async function subtitles(manifestUrl) {
     .sort((a, b) => (SUB_LANGS[a.track.language] === 'fre' ? 0 : 1) - (SUB_LANGS[b.track.language] === 'fre' ? 0 : 1) || !!a.track.forced - !!b.track.forced);
   return tracks.map(({ track, url }, index) => ({
     id: `vodix-${index}`,
-    url: proxied(url.href, { headers: playHeaders(), rules: [{ match: '.', contentType: 'text/vtt' }] }),
+    url: proxied(url.href, { headers: playHeaders(), rules: [{ match: '.', contentType: 'text/vtt', chromeTls: true }] }),
     lang: SUB_LANGS[String(track.language || '').toLowerCase()] || 'und',
   }));
 }
@@ -99,7 +111,7 @@ async function subtitles(manifestUrl) {
 async function open(base, item) {
   const url = await manifest(base, item.code);
   return {
-    url: proxied(url.href, { headers: playHeaders() }),
+    url: proxied(url.href, { headers: playHeaders(), chromeTls: true }),
     sourceName: 'Vodix',
     player: 'Vodix',
     lang: item.language,

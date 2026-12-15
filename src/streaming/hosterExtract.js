@@ -127,10 +127,20 @@ const BUILTIN_HOSTER_PATTERNS = {
   oneupload: ['oneupload'],
   sharecloudy: ['sharecloudy'],
   turboembed: ['turboembed'],
+  // Famille Earnvids/SmoothPre (domaines repris de l'amont, hosterRegistry.ts du 2026-11-24).
+  earnvids: ['smoothpre', 'morencius', 'movearnpre', 'earnvids', 'minochinos', 'dingtezuni', 'callistanise', 'wishonly', 'streamhg'],
 };
 
 /** Hebergeurs que l'addon sait extraire SEUL, sans passer par Movix. */
-const JWPLAYER_HOSTERS = new Set(['lulustream', 'uqload', 'mixdrop', 'vidsonic', 'vidmoly']);
+const JWPLAYER_HOSTERS = new Set(['lulustream', 'uqload', 'mixdrop', 'vidsonic', 'vidmoly', 'earnvids']);
+
+/**
+ * Earnvids et StreamHG (wishonly...) n'affichent la video ("Video embed restricted for this
+ * domain") que sous le site qui l'integre: on se presente comme le lecteur de Coflix.
+ * shortcut: un seul site rejoue; a passer par source si anime-sama en sert en direct.
+ */
+const EMBED_REFERER = 'https://lecteurvideo.com/';
+const EMBED_RESTRICTED = /embed restricted for this domain/i;
 
 /**
  * vidmoly.to renvoie vers un parking publicitaire (meme un vrai navigateur, meme via le NAS)
@@ -268,6 +278,7 @@ async function resolveRedirect(url) {
 async function extractJwPlayer(embedUrl) {
   // Sans Referer: un Referer de domaine miroir (uqload.cx -> .vc) fait servir une page vide.
   let html = await fetchEmbedHtml(embedUrl);
+  if (EMBED_RESTRICTED.test(html)) html = await fetchEmbedHtml(embedUrl, EMBED_REFERER);
   // Page d'attente anti-robot (vidmoly, voe): rebond `?ch=1&js=<jeton>` vers elle-meme.
   const hop = html.match(/window\.location\.replace\(\s*['"]([^'"]+)['"]/);
   if (hop) html = await fetchEmbedHtml(new URL(hop[1], embedUrl).href, embedUrl);
@@ -282,6 +293,15 @@ async function extractJwPlayer(embedUrl) {
     /file:\s*["'](https?:\/\/[^"']+\.mp4[^"']*)/i,
     /wurl\s*=\s*["']((?:https?:)?\/\/[^"']+)/i,
   ]);
+  // Lecteur anonyme (cible de kokoflix, sufgbva.co...): le jwplayer recoit son flux d'un POST JSON.
+  if (!url && html.includes('streaming_url') && html.includes('/api/stream')) {
+    const filecode = new URL(embedUrl).pathname.split('/').filter(Boolean).pop();
+    const { data } = await axios.post(new URL('/api/stream', embedUrl).href, { filecode }, {
+      timeout: 8000,
+      headers: { 'User-Agent': BROWSER_UA, Referer: embedUrl },
+    });
+    if (typeof data?.streaming_url === 'string' && /^https?:\/\//.test(data.streaming_url)) return data.streaming_url;
+  }
   // Vidzy/fsvid servent un leurre `/troll/master.m3u8` a qui n'est pas leur lecteur.
   if (!url || /\/troll\//.test(url)) {
     if (voe.DEAD_PAGE.test(html)) throw Object.assign(new Error('video supprimee'), { deleted: true });
@@ -539,8 +559,20 @@ async function extractDirectUrl(embedUrl, playerNameHint) {
       const local = await extractVoeLocally(embedUrl);
       // Le service a repondu, avec ou sans flux: il n'est pas en panne.
       extractBreaker.noteRecovery(hoster);
+      // Le libelle "Voe" de FStream couvre aussi des jwplayer anonymes (dr0pstream, hanerix...).
+      if (local.reason === 'no-json') {
+        const url = await extractJwPlayer(embedUrl).catch(() => null);
+        if (url) return { ok: true, url: proxyFromEmbed(url, embedUrl), hoster: new URL(embedUrl).hostname };
+      }
       return { ...local, hoster: local.hoster || hoster };
     } catch (err) {
+      // Les alias Voe se renvoient parfois le lien en boucle, video presente ou non: on
+      // repasse une fois par voe.sx, qui tranche (404 si elle a ete supprimee).
+      if (err.code === 'ERR_FR_TOO_MANY_REDIRECTS') {
+        const { hostname, pathname } = new URL(embedUrl);
+        if (hostname === 'voe.sx') return { ok: false, reason: 'deleted', hoster };
+        return extractDirectUrl(`https://voe.sx/e/${pathname.split('/').filter(Boolean).pop()}`, playerNameHint);
+      }
       console.warn(`[extract:voe] echec HTTP pour ${embedUrl}: ${err.message}`);
       const status = err.response?.status;
       if (!status || status >= 500) extractBreaker.noteOutage(hoster);

@@ -97,3 +97,10 @@ test('vidmoly: domaines parques ou bugues lus sur vidmoly.biz, miroirs reconnus'
   assert.strictEqual(vidmolyPage('https://voembed.net/embed-abc.html'), 'https://voembed.net/embed-abc.html');
   assert.strictEqual(detectHoster('https://voembed.net/embed-abc.html'), 'vidmoly');
 });
+
+test('Earnvids et ses domaines anonymes ont un extracteur local', () => {
+  const { hasLocalExtractor } = require('../src/streaming/hosterExtract');
+  assert.strictEqual(detectHoster('https://morencius.com/embed/abc'), 'earnvids');
+  assert.strictEqual(detectHoster('https://callistanise.com/v/abc'), 'earnvids');
+  assert.ok(hasLocalExtractor('https://smoothpre.com/embed/abc'));
+});

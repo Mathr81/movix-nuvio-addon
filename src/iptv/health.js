@@ -28,7 +28,7 @@ const USER_AGENT =
 
 const MEASURE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const FFPROBE_TIMEOUT_MS = 20000;
-const XTREAM_SWEEP_TIMEOUT_MS = 15000;
+const NORTHLIVE_TIMEOUT_MS = 15000;
 const RETRY_PAUSE_MS = 2500;
 
 // sid -> { ok, at, fails, width, height, codec, measuredAt }
@@ -151,21 +151,12 @@ function measure(url) {
 /**
  * Delai accorde a un flux pour repondre.
  *
- * Le bouquet IPTV sert ses chaines A LA DEMANDE: une chaine que personne ne regarde met
- * 3 a 11 s a rendre sa premiere playlist, le temps que le fournisseur la demarre, puis
- * repond en 400 ms. Lui appliquer le delai des autres sources le declarerait mort a tort
- * -- et ferait perdre a l'IPTV la priorite qu'on lui donne. La ronde attend donc
- * franchement; au zap on attend moins (le lecteur a sa propre patience), quitte a
- * retomber sur un autre flux le temps que celui-ci demarre.
- *
  * NorthLive relaie chaque playlist par son tv_proxy.php: de 1,5 a plus de 12 s pour la
  * meme chaine, en-tetes sans effet. Le premier appel la reveille, le delai commun (4 s)
  * la declarait donc morte au premier zap. Meme patience a la ronde et au zap.
  */
-function timeoutFor(stream, mode) {
-  if (stream.source === 'northlive') return XTREAM_SWEEP_TIMEOUT_MS;
-  if (stream.source !== 'xtream') return config.IPTV_CHECK_TIMEOUT_MS;
-  return mode === 'sweep' ? XTREAM_SWEEP_TIMEOUT_MS : config.IPTV_XTREAM_WAIT_MS;
+function timeoutFor(stream) {
+  return stream.source === 'northlive' ? NORTHLIVE_TIMEOUT_MS : config.IPTV_CHECK_TIMEOUT_MS;
 }
 
 /** Test complet d'un flux: resolution, vie, et definition si elle n'est pas (ou plus) connue. */

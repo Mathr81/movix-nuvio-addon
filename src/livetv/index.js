@@ -13,7 +13,6 @@ const northlive = require('./northlive');
  *
  *   vavoo_*      HLS brut, gratuit, sans cle. C'est la source jouable par defaut.
  *   tvmio-*      playlist M3U locale du serveur, jouable.
- *   iptv_*       Xtream, reserve aux VIP (403 sans cle).
  *   northlive_*  lecteur en IFRAME (`_isEmbed`), converti en HLS par northlive.js (la
  *                page porte un jeton de lecture qu'une API echange contre la playlist).
  *   match_*      rencontres sportives FCTV, servies en playlist HLS par Mainapi: jouables.
