@@ -23,6 +23,18 @@ function lazyUrl(target) {
   return `${streamProxy.publicBase()}/voltaflux/${payload}/master.m3u8?s=${streamProxy.sign(payload)}`;
 }
 
+/** URL neuve du master pour `target` ({ k, t, s?, e? }). Une resolution = un appel limite par IP. */
+async function resolve(target) {
+  const { data } = await mainApi.post('/api/voltaflux/tv/resolve', {
+    kind: target.k,
+    tmdbId: target.t,
+    ...(target.k === 'tv' ? { season: target.s, episode: target.e } : {}),
+    deviceId: DEVICE_ID,
+  });
+  if (!data?.success || !/^https:\/\//.test(data.url || '')) throw new Error(data?.error || 'pas d\'URL');
+  return data.url;
+}
+
 async function getStreams({ tmdbId, type, season, episode }) {
   const path = type === 'movie' ? `/api/voltaflux/movie/${tmdbId}` : `/api/voltaflux/tv/${tmdbId}/season/${season || 1}`;
   try {
@@ -38,13 +50,19 @@ async function getStreams({ tmdbId, type, season, episode }) {
     log.ok('VoltaFlux', tmdbId, `${type === 'movie' ? '' : `S${target.s}E${target.e}: `}${entry.quality || '?'}`);
     return [{
       url: lazyUrl(target),
+      // Pour la sonde (debit, definition, pistes VF/VO): une URL neuve, demandee juste avant
+      // la mesure car elle expire si personne ne l'ouvre dans la minute. La lire depuis le VPS
+      // y verrouille ses segments, mais Nuvio en redemande une au clic.
+      resolveProbeUrl: () => resolve(target),
       sourceName: 'VoltaFlux',
       player: 'VoltaFlux',
-      // Comme l'appli tele: sans langue annoncee, VF (le master porte en general VF + VO).
-      lang: entry.language || 'VF',
+      // Sans langue annoncee, la sonde la lit dans les pistes audio (en general VF + VO =
+      // MULTI); a defaut, VF comme l'appli tele.
+      lang: entry.language || undefined,
+      fallbackLang: 'VF',
       quality: entry.quality || undefined,
       direct: true,
-      lazy: true, // la sonde de debit consommerait une resolution (limitee par IP) pour rien
+      lazy: true,
     }];
   } catch (err) {
     log.fail('VoltaFlux', tmdbId, err);
@@ -62,14 +80,7 @@ async function play(req, res) {
     return res.status(400).send('lien illisible');
   }
   try {
-    const { data } = await mainApi.post('/api/voltaflux/tv/resolve', {
-      kind: target.k,
-      tmdbId: target.t,
-      ...(target.k === 'tv' ? { season: target.s, episode: target.e } : {}),
-      deviceId: DEVICE_ID,
-    });
-    if (!data?.success || !/^https:\/\//.test(data.url || '')) throw new Error(data?.error || 'pas d\'URL');
-    res.set('Cache-Control', 'no-store').redirect(302, data.url);
+    res.set('Cache-Control', 'no-store').redirect(302, await resolve(target));
   } catch (err) {
     const status = err.response?.status;
     console.warn(`[VoltaFlux] resolution refusee pour ${target.k} ${target.t}: ${status || ''} ${err.response?.data?.error || err.message}`);

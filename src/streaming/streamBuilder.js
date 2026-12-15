@@ -357,7 +357,7 @@ function describe(link, measured) {
   const labelled = parseQuality(link.quality, link.player, link.sourceName, link.lang);
   const height = measured.height || labelled;
   const audioLang = link.lang ? undefined : langFromAudio(measured.audioLangs);
-  const lang = link.lang || audioLang;
+  const lang = link.lang || audioLang || link.fallbackLang;
   return {
     ...link,
     lang,
@@ -545,10 +545,17 @@ async function resolveStreams({ tmdbId, type, season, episode, wait = false, ref
     // sonde repond. La liste est donc lisible a tout instant, complete ou non.
     const slots = deduped.map((r) => describe(r, {}));
     const measuring = mapLimit(deduped, config.PROBE_CONCURRENCY, async (r, index) => {
-      // `lazy`: lien resolu au clic (VoltaFlux), la sonde le consommerait.
-      const measured = r.externalUrl || r.lazy
+      // `lazy`: lien resolu au clic (VoltaFlux), que la sonde consommerait: elle mesure une
+      // URL demandee a part, au dernier moment.
+      // Budget deja epuise: la sonde ne mesurerait rien, inutile de bruler une resolution.
+      const late = probeDeadline && Date.now() > probeDeadline;
+      const target = !r.lazy ? r.url : late ? null : await r.resolveProbeUrl?.().catch((err) => {
+        console.warn(`[probe] ${r.sourceName}: pas d'URL a mesurer (${err.response?.status || err.message})`);
+        return null;
+      });
+      const measured = r.externalUrl || !target
         ? {}
-        : await probe(r.url, {
+        : await probe(target, {
             durationSeconds,
             refererUrl: r.embedUrl,
             deadline: probeDeadline,

@@ -46,6 +46,8 @@ const HOSTER_HEADERS = [
   [/cinetacos/i, { Origin: 'https://cinepulse.to', Referer: 'https://cinepulse.to/' }],
   [/fsvid/i, { Referer: 'https://fs-miroir6.lol/' }],
   [/top-stream/i, { Origin: 'https://top-stream.plus', Referer: 'https://top-stream.plus/' }],
+  // VoltaFlux: 403 des qu'on pose un Origin/Referer, meme le sien.
+  [/miammiamcine/i, {}],
 ];
 
 function originOf(url) {
@@ -457,6 +459,9 @@ async function probeAudioRendition(access, url) {
   });
 }
 
+// 429 (trop de requetes du VPS) ne dit rien du lien: le telephone, lui, passera. Non mesure
+// plutot qu'injoignable, sinon HIDE_UNREACHABLE le retirerait de la liste.
+
 /**
  * @param {number} depth garde-fou contre une chaine de masters qui se referenceraient
  *        mutuellement (vu sur certains CDN mal configures).
@@ -469,7 +474,7 @@ async function probeHls(access, url, depth = 0, body = null) {
     const response = await access.http.get(access.resolve(url), { responseType: 'text' });
     // Playlist d'ENTREE refusee: le lien lui-meme ne sert rien (proxy amont en 500, video
     // supprimee...). Le dire, plutot que de le confondre avec "pas encore mesure".
-    if (response.status >= 400 && depth === 0) return { unreachable: response.status };
+    if (response.status >= 400 && depth === 0 && response.status !== 429) return { unreachable: response.status };
     if (response.status >= 400 || typeof response.data !== 'string') return {};
     data = response.data;
   }
@@ -650,7 +655,7 @@ async function finish(access, result, url, { deadline, knownHeight, needLang } =
 async function probeFile(access, url, durationSeconds) {
   const report = {};
   const length = await byteLength(access, url, { report });
-  if (!length) return report.status ? { unreachable: report.status } : {};
+  if (!length) return report.status && report.status !== 429 ? { unreachable: report.status } : {};
   // Sans duree (episode dont TMDB ignore le runtime), la taille reste comparable d'un
   // lien a l'autre: on la remonte plutot que de ne rien afficher.
   if (!durationSeconds) return { bytes: length };
