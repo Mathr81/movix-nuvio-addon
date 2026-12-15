@@ -17,6 +17,17 @@ function readList(name, fallback) {
   return value.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
+// GUESTS=nom:jeton,nom2:jeton2. Un jeton court se devinerait: il donne la VIP, on l'ecarte.
+function readGuests() {
+  const guests = new Map();
+  for (const entry of readList('GUESTS', [])) {
+    const [name, token] = entry.split(':').map((s) => s.trim());
+    if (name && token && token.length >= 16) guests.set(token, name);
+    else console.warn(`[config] GUESTS: "${name}" ignore -- format nom:jeton, jeton de 16 caracteres au moins`);
+  }
+  return guests;
+}
+
 const config = {
   PORT: Number(readEnv('PORT', 8787)),
 
@@ -143,8 +154,7 @@ const config = {
 
   // --- TV en direct --------------------------------------------------------
   // Movix expose depuis peu un triplet manifest/catalog/stream deja au format Stremio
-  // (`/api/livetv/...`), alimente par Vavoo (HLS gratuit), une playlist M3U locale, du
-  // Xtream reserve aux VIP, NorthLive (iframe convertie en HLS) et des rencontres en
+  // (`/api/livetv/...`), alimente par Vavoo (HLS gratuit), une playlist M3U locale, NorthLive (iframe convertie en HLS) et des rencontres en
   // iframe qu'aucun lecteur video ne sait ouvrir, ecartees. Ajoute le type `tv` au manifest: le desactiver le retire entierement.
   LIVETV_ENABLED: readBool('LIVETV_ENABLED', false),
   // Catalogues retenus, tels que Movix les nomme (`vavoo_france`, `northlive_sport`...).
@@ -153,12 +163,15 @@ const config = {
 
   // --- Playlist IPTV ---------------------------------------------------------
   // Les memes chaines, mais pour un LECTEUR IPTV plutot que pour Nuvio: tous les flux
-  // d'une chaine (Vavoo, IPTV VIP, playlists tierces) fusionnes en une entree, servis en
+  // d'une chaine (Vavoo, NorthLive, playlists tierces) fusionnes en une entree, servis en
   // M3U et en API Xtream, avec le guide des programmes. Independant de LIVETV_ENABLED.
   IPTV_ENABLED: readBool('IPTV_ENABLED', false),
   // Jeton d'acces, porte par l'URL (M3U) ou en mot de passe (Xtream). Obligatoire: ces
   // routes donnent acces aux flux VIP du compte. `openssl rand -hex 16`.
   IPTV_TOKEN: readEnv('IPTV_TOKEN', ''),
+
+  // Liens d'addon pour les proches (<PUBLIC_URL>/p/<jeton>/manifest.json): jeton -> nom.
+  GUESTS: readGuests(),
   // Groupes Vavoo lus, tels que Movix les nomme sans le prefixe `vavoo_`. `none` = aucun.
   IPTV_VAVOO_GROUPS: readList('IPTV_VAVOO_GROUPS', ['france', 'france-sport']).filter((g) => g !== 'none'),
   // Chaines etrangeres choisies une a une (groupe "International"): `groupe:Nom|Nom;...`,
@@ -171,16 +184,12 @@ const config = {
     'IPTV_VAVOO_PICKS',
     'united-kingdom:BBC ONE|BBC TWO|BBC THREE|BBC FOUR|BBC NEWS|BBC WORLD NEWS|ITV 1|ITV2|ITV3|ITV4|CHANNEL 4|CHANNEL 5|SKY NEWS|CNN|AL JAZEERA|CNBC NEWS|SKY ATLANTIC|SKY DOCUMENTARIES|SKY SPORTS MAIN EVENT|SKY SPORTS PREMIER LEAGUE|SKY SPORTS FOOTBALL|SKY SPORTS ARENA|SKY SPORTS ACTION|SKY SPORTS F1|SKY SPORTS NFL|SKY SPORTS TENNIS|SKY SPORTS GOLF|SKY SPORTS CRICKET|SKY SPORTS MIX|SKY SPORTS NEWS|TNT SPORTS 1|TNT SPORTS 2|TNT SPORTS 3|TNT SPORTS 4|PREMIER SPORTS 1|PREMIER SPORTS 2|LALIGA TV|MUTV|LFC TV|WWE|UFC FIGHT NIGHT PASS|WILLOW CRICKET;germany:NBA TV;italy:SKY SPORT NBA;netherlands:ESPN|ESPN 2|ESPN 3|ESPN 4;spain:ESPN DEPORTES;arabia:FOX SPORTS|FOX SPORTS 2|FOX SPORTS 3|FOX SPORTS PREMIUM|TNT SPORTS|TNT SPORTS PREMIUM|GOLF CHANNEL',
   ),
-  // Categories du bouquet IPTV (VIP) retenues, par prefixe (`FR | KIDS TV`). `*` = toutes
-  // (167 categories, surtout arabophones), `none` = aucune.
-  IPTV_XTREAM_PREFIXES: readList('IPTV_XTREAM_PREFIXES', ['FR']).filter((p) => p !== 'none'),
   // Playlists M3U tierces a fusionner: `Nom|https://.../liste.m3u|PREFIXE`, separees par
   // des virgules. Le prefixe (optionnel) filtre sur `group-title` ou sur le nom.
   IPTV_EXTRA_M3U: readList('IPTV_EXTRA_M3U', []),
   // Ordre de preference des sources.
-  IPTV_SOURCE_ORDER: readList('IPTV_SOURCE_ORDER', ['xtream', 'vavoo', 'northlive', 'm3u']),
-  // Ce qui classe les flux d'une chaine: `source` = la source preferee d'abord (l'IPTV
-  // VIP, plus stable, passe devant un Vavoo mieux defini), `quality` = la meilleure
+  IPTV_SOURCE_ORDER: readList('IPTV_SOURCE_ORDER', ['vavoo', 'northlive', 'm3u']),
+  // Ce qui classe les flux d'une chaine: `source` = la source preferee d'abord, `quality` = la meilleure
   // definition d'abord, la source ne departageant que les ex aequo.
   IPTV_RANK_BY: /^quality$/i.test(readEnv('IPTV_RANK_BY', 'source')) ? 'quality' : 'source',
   // Sert un master HLS a plusieurs variantes (une par definition disponible) au lieu
@@ -218,9 +227,6 @@ const config = {
   // Desactive, la chaine redirige toujours vers son premier flux, sans verification.
   IPTV_CHECK_STREAMS: readBool('IPTV_CHECK_STREAMS', true),
   IPTV_CHECK_TIMEOUT_MS: Number(readEnv('IPTV_CHECK_TIMEOUT_MS', 4000)),
-  // Patience au zap pour un flux IPTV: le bouquet demarre ses chaines a la demande, et une
-  // chaine froide met 3 a 11 s a repondre. Passe ce delai, on bascule sur le flux suivant.
-  IPTV_XTREAM_WAIT_MS: Number(readEnv('IPTV_XTREAM_WAIT_MS', 6000)),
   // Journalise le flux retenu a chaque zap.
   IPTV_LOG: readBool('IPTV_LOG', false),
 
@@ -333,8 +339,8 @@ const config = {
   AETHER_API_DOMAIN: readEnv('AETHER_API_DOMAIN', 'raccoonunbutteredbagel.zip'),
   // "love" existe mais n'est pas dans le defaut: son CDN (c.ravenflix.st) repond 403 a tout
   // ce qui n'est pas l'extension navigateur du site, lien frais et en-tetes du site compris.
-  // Les trois premieres sources par defaut du site (Nebula, la deuxieme, ne sert rien).
-  AETHER_SERVERS: readList('AETHER_SERVERS', ['lul', 'lil', 'meridian']),
+  // Les serveurs qui repondent encore depuis le VPS (12/2026: lul et meridian en 502).
+  AETHER_SERVERS: readList('AETHER_SERVERS', ['lil', 'rock']),
   // Gallic n'est pas sur le domaine d'API des autres serveurs: il a sa propre base.
   AETHER_GALLIC_API: readEnv('AETHER_GALLIC_API', 'https://api.subl2cw8mg.workers.dev'),
   // Aucune des API n'annonce la langue de la piste: on l'etiquette a la main pour que le
@@ -352,7 +358,7 @@ const config = {
   // --- Obrigoz (domaine tournant) -------------------------------------------
   // URL de la page d'accueil, telle que le navigateur l'affiche: domaine, prefixe et nom du
   // site en changent, tout se deduit d'elle (cf. src/addons/obrigoz.js).
-  OBRIGOZ_URL: readEnv('OBRIGOZ_URL', 'https://trimav.com/b86bd60/home/trimav'),
+  OBRIGOZ_URL: readEnv('OBRIGOZ_URL', 'https://zagziv.com/65b2ee4/home/zagziv'),
   OBRIGOZ_LANG: readEnv('OBRIGOZ_LANG', 'VF'),
 
   // --- Cinejoy (cinejoy.to -- canal scelle lumen-gate-v2 pilote via crush.wasm) ---
@@ -425,7 +431,7 @@ const config = {
   // DECLENCHER des ecritures (push, restauration du hub, autorisations): si l'addon est
   // expose, la proteger -- par WEBUI_PASSWORD, ou au reverse proxy sur le prefixe /ui.
   WEBUI_ENABLED: readBool('WEBUI_ENABLED', true),
-  // Vide = pas d'authentification integree. Sinon, HTTP Basic (utilisateur au choix).
+  // Vide = pas d'authentification integree. Sinon page de connexion et session (src/webui/auth.js).
   WEBUI_PASSWORD: readEnv('WEBUI_PASSWORD', ''),
   // Lignes de console gardees en memoire pour la page Logs.
   WEBUI_LOG_LINES: Number(readEnv('WEBUI_LOG_LINES', 2000)),

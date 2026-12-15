@@ -545,7 +545,8 @@ async function resolveStreams({ tmdbId, type, season, episode, wait = false, ref
     // sonde repond. La liste est donc lisible a tout instant, complete ou non.
     const slots = deduped.map((r) => describe(r, {}));
     const measuring = mapLimit(deduped, config.PROBE_CONCURRENCY, async (r, index) => {
-      const measured = r.externalUrl
+      // `lazy`: lien resolu au clic (VoltaFlux), la sonde le consommerait.
+      const measured = r.externalUrl || r.lazy
         ? {}
         : await probe(r.url, {
             durationSeconds,

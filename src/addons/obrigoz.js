@@ -1,4 +1,5 @@
 const config = require('../core/config');
+const cache = require('../core/cache');
 const log = require('../core/log');
 const kit = require('./kit');
 
@@ -24,10 +25,14 @@ const HTTP_TIMEOUT_MS = 8000;
 /**
  * Le site change de domaine, de prefixe ET de nom: `https://dokimov.com/174e409/home/dokimov`
  * a remplace `https://obrigoz.com/2662df1/home/obrigoz`. Tout se deduit donc de l'URL de
- * l'accueil, a recopier telle quelle dans OBRIGOZ_URL.
+ * l'accueil, a recopier telle quelle dans OBRIGOZ_URL. Quand l'ancien domaine annonce le
+ * nouveau ("yadlov devient purdav.com"), l'addon le suit seul (cf. followMove).
  */
+const HOME_KEY = 'obrigoz:home';
+const HOME_PATH = /^\/[^/]+\/home\/[^/]+\/?$/;
+
 function site() {
-  const url = new URL(config.OBRIGOZ_URL);
+  const url = new URL(cache.get(HOME_KEY) || config.OBRIGOZ_URL);
   const [prefix, , name] = url.pathname.split('/').filter(Boolean);
   return { origin: url.origin, home: url.toString(), prefix, name };
 }
@@ -82,9 +87,34 @@ function parseSearchResults(html) {
       id,
       title: innerText(body, 'film-card-title') || 'Sans titre',
       year: innerText(body, 'trend-card-date'),
+      vostfr: /film-card-vostfr/.test(body),
+    });
+  }
+  if (results.length > 0) return results;
+
+  // Refonte de 12/2026 (zagziv): `<div class="c c1">` par fiche, titre dans `a.c__titre`,
+  // annee en premier `<span>` de `span.note`, badge `span.vo` pour la VOSTFR.
+  for (const card of html.split(/<div class=["']c c\d/).slice(1)) {
+    const link = /<a class=["']c__titre["'] href=["']([^"']+)["'][^>]*>([^<]*)<\/a>/.exec(card);
+    const id = link && /\/([^/]+)\/?$/.exec(link[1])?.[1];
+    if (!id) continue;
+    results.push({
+      id,
+      title: decodeEntities(link[2]) || 'Sans titre',
+      year: /class=["']note["'][^>]*>\s*<span>(\d{4})/.exec(card)?.[1] || '',
+      vostfr: /class=["']vo["']/.test(card),
     });
   }
   return results;
+}
+
+function decodeEntities(text) {
+  return String(text || '')
+    .replace(/&#0*39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&amp;/g, '&')
+    .trim();
 }
 
 /** Bloc `sources: [{file: "...", label: "1080p"}, ...]` d'un JWPlayer. */
@@ -119,22 +149,65 @@ function pickResult(found, titles, year) {
   return sameTitle.find((item) => gap(item) === 0) || sameTitle.find((item) => gap(item) <= 1) || null;
 }
 
-async function search(http, query) {
+/** Nouveau domaine annonce par la page de l'ancien ("yadlov devient purdav.com"), ou null. */
+function movedTo(html) {
+  const text = String(html || '');
+  const domain = /\bdevient\s+([a-z0-9-]+(?:\.[a-z0-9-]+)+)/i.exec(text)?.[1]
+    || /maintenant sur\s+([a-z0-9-]+(?:\.[a-z0-9-]+)+)/i.exec(text)?.[1];
+  return domain ? domain.toLowerCase().replace(/\.$/, '') : null;
+}
+
+/** Prefixe d'accueil lie depuis la racine du nouveau domaine (`href="1ac2060"`), ou null. */
+function homePrefix(html) {
+  return /href=["']\/?([a-z0-9]{5,12})\/?["']/i.exec(String(html || ''))?.[1] || null;
+}
+
+let following = null;
+
+/** Suit l'annonce de demenagement: racine du nouveau domaine -> prefixe -> accueil. */
+function followMove(http, html) {
+  const domain = movedTo(html);
+  if (!domain || domain === new URL(site().home).hostname) return Promise.resolve(false);
+  following ||= (async () => {
+    const root = await http.get(`https://${domain}/`, { validateStatus: () => true });
+    const prefix = homePrefix(root.data);
+    if (!prefix) return false;
+    const home = await http.get(`https://${domain}/${prefix}`, { validateStatus: () => true });
+    const final = new URL(home.request?.res?.responseUrl || `https://${domain}/${prefix}`);
+    if (home.status !== 200 || final.hostname !== domain || !HOME_PATH.test(final.pathname)) return false;
+    const url = `${final.origin}${final.pathname.replace(/\/$/, '')}`;
+    cache.set(HOME_KEY, url, 365 * 24 * 60 * 60 * 1000);
+    console.warn(`[Obrigoz] le site a demenage: ${url} (a reporter dans OBRIGOZ_URL)`);
+    return true;
+  })()
+    .catch((err) => {
+      console.warn(`[Obrigoz] demenagement vers ${domain} non suivi: ${err.message}`);
+      return false;
+    })
+    .finally(() => { following = null; });
+  return following;
+}
+
+async function search(http, query, retry = true) {
   const { data, status } = await http.post(
     site().home,
     new URLSearchParams({ searchword: query }).toString(),
     {
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: `${baseUrl()}/` },
       validateStatus: () => true,
     },
   );
+  if (status !== 200 && retry && (await followMove(http, data))) return search(http, query, false);
   if (status !== 200 || typeof data !== 'string') return [];
   return parseSearchResults(data);
 }
 
 async function extractSources(http, videoId) {
   const { origin, prefix, name } = site();
-  const page = await http.get(`${origin}/${prefix}/b/${name}/${videoId}`, { validateStatus: () => true });
+  const page = await http.get(`${origin}/${prefix}/b/${name}/${videoId}`, {
+    headers: { Referer: `${origin}/` },
+    validateStatus: () => true,
+  });
   if (page.status !== 200 || typeof page.data !== 'string') return [];
 
   const iframeUrl = /<iframe\s+[^>]*src=["']([^"']+)["']/i.exec(page.data)?.[1];
@@ -165,10 +238,8 @@ async function getStreams({ tmdbId, type }) {
     return [];
   }
 
-  const http = kit.createHttp({
-    timeout: HTTP_TIMEOUT_MS,
-    headers: { Referer: `${baseUrl()}/` },
-  });
+  // Referer pose a chaque requete: le domaine peut changer en cours de route (followMove).
+  const http = kit.createHttp({ timeout: HTTP_TIMEOUT_MS });
 
   let selected = null;
   for (const query of queries) {
@@ -198,7 +269,7 @@ async function getStreams({ tmdbId, type }) {
     direct: true,
     sourceName: 'Obrigoz',
     quality: source.label,
-    lang: config.OBRIGOZ_LANG || undefined,
+    lang: selected.vostfr ? 'VOSTFR' : config.OBRIGOZ_LANG || undefined,
   }));
 
   log.ok(
@@ -212,7 +283,10 @@ async function getStreams({ tmdbId, type }) {
 
 module.exports = {
   cleanTitle,
+  parseSearchResults,
   pickResult,
+  movedTo,
+  homePrefix,
   id: 'obrigoz',
   name: 'Obrigoz',
   supports: { movie: true, series: false },

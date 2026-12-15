@@ -228,6 +228,17 @@ const SERVERS = {
     },
   },
 
+  // 12/2026: le site lit `gh` en premier, mais son CDN est injoignable depuis le VPS;
+  // lul, meridian, love, ly et link repondent 502.
+  rock: {
+    label: 'Rock',
+    lang: () => config.AETHER_LANG,
+    async resolve({ http, path, refererUrl }) {
+      const data = await apiGet(http, `https://rock.${config.AETHER_API_DOMAIN}${path}`, refererUrl);
+      return typeof data?.stream === 'string' ? { url: data.stream, headers: cdnHeaders('https://vidrock.to') } : null;
+    },
+  },
+
   meridian: {
     label: 'Meridian',
     lang: () => config.AETHER_LANG,
@@ -274,7 +285,7 @@ function selectedServers() {
 // que ce qui est installe. Le serveur manquant disparait alors sans qu'aucune erreur ne le
 // signale -- c'est exactement le cas de la source VF, qui se voit seulement a l'usage.
 // Hors defaut par choix: love (CDN reserve a l'extension), aurora et gallic (vides en 11/2026).
-const OPTIONAL = new Set(['love', 'aurora', 'gallic']);
+const OPTIONAL = new Set(['love', 'aurora', 'gallic', 'lul', 'meridian']);
 const unlisted = Object.keys(SERVERS).filter((name) => !OPTIONAL.has(name)).filter(
   (name) => !config.AETHER_SERVERS.some((listed) => listed.toLowerCase() === name),
 );

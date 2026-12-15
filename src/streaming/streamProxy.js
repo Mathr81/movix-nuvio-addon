@@ -79,7 +79,8 @@ function publicBase() {
 /**
  * Une "recette d'acces": ce que l'addon sait de la facon de joindre SES CDN.
  *  - headers: rejoues tels quels sur chaque requete sortante;
- *  - rules: [{match, skipBytes, contentType}] appliquees quand l'URL cible matche;
+ *  - rules: [{match, skipBytes, contentType, chromeTls}] appliquees quand l'URL cible
+ *    matche (`chromeTls`: petit fichier texte lu d'un bloc en TLS Chrome, ex. sous-titres);
  *  - playlistHints: fragments d'URL qui trahissent une playlist sans extension .m3u8,
  *    pour les CDN qui servent les leurs sur un chemin opaque.
  *  - playlistVia: NOM de la variable de config qui porte un proxy SOCKS (ex.
@@ -651,6 +652,13 @@ async function handle(req, res) {
       // Ce n'etait pas une playlist malgre son URL: on repart en passe-plat ci-dessous.
     }
 
+    // Petit fichier texte que l'amont ne rend qu'a l'empreinte TLS de Chrome (sous-titres Vodix).
+    if (rule.chromeTls) {
+      const { status, text } = await require('./hosterImpit').fetchText(target, spec.h);
+      res.status(status).type(rule.contentType || 'text/plain');
+      return isHead ? res.end() : res.send(text);
+    }
+
     // --- Passe-plat ------------------------------------------------------------------
     const headers = { ...spec.h };
     const shifted = skip && clientRange ? shiftRange(clientRange, skip) : null;
@@ -773,4 +781,4 @@ function mount(app) {
   }
 }
 
-module.exports = { ROUTE, mount, proxyUrl, proxyInlinePlaylist, playlistAgents, isProxied, targetOf, sourceOf, inlineOf, headersOf, localize, publicBase };
+module.exports = { ROUTE, mount, sign, signatureMatches, proxyUrl, proxyInlinePlaylist, playlistAgents, isProxied, targetOf, sourceOf, inlineOf, headersOf, localize, publicBase };

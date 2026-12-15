@@ -1,4 +1,3 @@
-const axios = require('axios');
 const config = require('../core/config');
 const log = require('../core/log');
 const kit = require('./kit');
@@ -77,22 +76,23 @@ function decrypt(b64, seed, mediaId) {
   return JSON.parse(out.subarray(4).toString('utf8'));
 }
 
-function proxyAgent() {
-  if (!config.MOVY_PROXY_URL) return {};
-  const { SocksProxyAgent } = require('socks-proxy-agent');
-  const agent = new SocksProxyAgent(config.MOVY_PROXY_URL);
-  return { httpAgent: agent, httpsAgent: agent, proxy: false };
-}
-
-const http = axios.create({
-  baseURL: config.MOVY_API.replace(/\/+$/, ''),
-  timeout: config.MOVY_TIMEOUT_MS,
-  headers: { 'User-Agent': kit.BROWSER_UA, Referer: `${config.MOVY_ORIGIN}/`, Origin: config.MOVY_ORIGIN },
-  responseType: 'text',
-  // L'API renvoie ses erreurs en JSON sur un statut d'erreur : on veut lire le message.
-  validateStatus: () => true,
-  ...proxyAgent(),
-});
+// Depuis 12/2026, Cloudflare refuse (403) l'empreinte TLS de Node meme depuis le NAS:
+// seed et sources passent par impit (TLS/HTTP2 de Chrome), toujours via MOVY_PROXY_URL.
+let impit;
+const http = {
+  async get(path, { params } = {}) {
+    if (!impit) {
+      const { Impit } = require('impit');
+      // impit ne connait pas `socks5h`: il resout de toute facon le DNS cote proxy.
+      const proxyUrl = config.MOVY_PROXY_URL ? config.MOVY_PROXY_URL.replace(/^socks5h:/, 'socks5:') : undefined;
+      impit = new Impit({ browser: 'chrome', timeout: config.MOVY_TIMEOUT_MS, ...(proxyUrl ? { proxyUrl } : {}) });
+    }
+    const url = new URL(`${config.MOVY_API.replace(/\/+$/, '')}${path}`);
+    for (const [key, value] of Object.entries(params || {})) if (value !== undefined) url.searchParams.set(key, String(value));
+    const res = await impit.fetch(url.href, { headers: { Referer: `${config.MOVY_ORIGIN}/`, Origin: config.MOVY_ORIGIN } });
+    return { status: res.status, data: await res.text() };
+  },
+};
 
 // Seed frais a chaque titre (~100 ms) : il expire en 30 s et un 401 obligerait a reessayer.
 // Un seul pour tous les serveurs : il ne depend que du titre, et l'API rend 429 quand
