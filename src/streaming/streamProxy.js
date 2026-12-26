@@ -531,7 +531,8 @@ async function fetchPlaylist(target, spec) {
   }
 
   const body = (await collect(upstream.data, MAX_PLAYLIST_BYTES)).toString('utf8');
-  return rewritePlaylist(body, target, spec);
+  // Apres une redirection (VoltaFlux), les URI relatives partent de l'adresse finale.
+  return rewritePlaylist(body, upstream.request?.res?.responseUrl || target, spec);
 }
 
 const PASSTHROUGH_HEADERS = [

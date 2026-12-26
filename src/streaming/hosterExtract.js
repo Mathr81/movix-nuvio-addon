@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const axios = require('axios');
 const config = require('../core/config');
 const breaker = require('../core/breaker');
@@ -43,7 +44,7 @@ const BROWSER_UA =
  *   upns, seekstreaming
  *                lecteurs `#<id>` (flemmix, coflix, embedseek...): un resolveur rend
  *                l'embed du vrai hebergeur, extrait ensuite comme les redirecteurs
- *   streamorigin embedorigin.cc: API JSON en clair, `hls` jouable sans en-tetes
+ *   streamorigin embedorigin.cc: JSON dans la page, `hls` jouable sans en-tetes
  *   frvideosrc   agregateur: sa propre API rend des embeds, repasses ici un par un
  *   redirector   trakx.lol / kokoflix.lol (FStream): simples redirections vers le vrai
  *                hebergeur, qu'on suit avant de relancer la detection sur la cible
@@ -330,21 +331,29 @@ async function resolveFileHash(embedUrl) {
 }
 
 /**
- * Stream Origin (embedorigin.cc/e/<code>): `GET /app/v1/play/<code>` a disparu (404, 2026-12).
- * Les donnees du lecteur sont desormais dans la page (flux RSC de Next.js, guillemets
- * echappes): `"hls":"..."` ou `"mp4":"..."`. Vides = rien a lire (meme dans un iframe, le
- * lecteur ne charge alors aucun flux): `null`, compte comme supprime.
+ * Stream Origin (embedorigin.cc/e/<code>): les donnees du lecteur sont dans la page, en JSON
+ * (`<script id="so-play">`), mais sans flux au premier chargement (2026-12). Comme le lecteur:
+ * annoncer la vue (`beat`, jeton `view`), puis recharger la page avec le jeton `ad`.
+ * L'adresse rendue vaut 1 h, plus que STREAM_TTL_MS; les segments (Google) n'expirent pas avec elle.
  */
 async function extractStreamOrigin(embedUrl) {
-  return streamOriginUrl(await fetchEmbedHtml(embedUrl, embedUrl));
+  const { origin, pathname } = new URL(embedUrl);
+  const page = `${origin}${pathname}`;
+  let data = streamOriginData(await fetchEmbedHtml(page, page));
+  if (data && !data.hls && !data.mp4 && data.ad) {
+    await axios.post(
+      `${origin}/app/v1/play/${pathname.split('/').filter(Boolean).pop()}/beat`,
+      { session: crypto.randomUUID(), watched_sec: 0, adblock: false, ref: '', pos: 0, len: 0, view: data.view },
+      { timeout: 8000, headers: { 'User-Agent': BROWSER_UA, Referer: page, Origin: origin } },
+    );
+    data = streamOriginData(await fetchEmbedHtml(`${page}?${new URLSearchParams({ ad: data.ad })}`, page));
+  }
+  return data?.hls || data?.mp4 || null;
 }
 
-function streamOriginUrl(html) {
-  for (const key of ['hls', 'mp4']) {
-    const value = new RegExp(`\\\\?"${key}\\\\?"\\s*:\\s*\\\\?"(https?:[^"]+?)\\\\?"`).exec(html)?.[1];
-    if (value) return value.replace(/\\u0026/g, '&');
-  }
-  return null;
+function streamOriginData(html) {
+  const json = html.match(/<script[^>]*id="so-play"[^>]*>([\s\S]*?)<\/script>/)?.[1];
+  return (json && JSON.parse(json).data) || null;
 }
 
 /**
@@ -654,4 +663,4 @@ async function extractDirectUrl(embedUrl, playerNameHint) {
 }
 
 module.exports = {
-  streamOriginUrl, vidmolyPage, detectHoster, hasLocalExtractor, extractDirectUrl, breakerState, LOCAL_EXTRACTORS, unpackPacker };
+  streamOriginData, vidmolyPage, detectHoster, hasLocalExtractor, extractDirectUrl, breakerState, LOCAL_EXTRACTORS, unpackPacker };

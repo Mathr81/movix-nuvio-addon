@@ -12,6 +12,14 @@ const streamProxy = require('../streaming/streamProxy');
  */
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
+// Depuis 2026-12, tv_proxy.php rend 403 (playlist ET segments) sans ces trois en-tetes ensemble.
+const PLAY_HEADERS = {
+  accept: '*/*',
+  'user-agent': UA,
+  'sec-fetch-mode': 'cors',
+  'sec-fetch-site': 'same-origin',
+  'sec-fetch-dest': 'empty',
+};
 // Le jeton `tok` de la playlist vaut ~1 h, le `pt` 2 h.
 // shortcut: un direct regarde plus d'une heure d'affilee peut couper au renouvellement du jeton; rezapper le relance.
 const RESOLVE_TTL_MS = 20 * 60 * 1000;
@@ -46,7 +54,7 @@ async function resolvePlayer(playerUrl) {
     url.searchParams.set('f', '.m3u8');
 
     return config.STREAM_PROXY_ENABLED
-      ? streamProxy.proxyUrl(url.href, { headers: { accept: '*/*', 'user-agent': UA } })
+      ? streamProxy.proxyUrl(url.href, { headers: PLAY_HEADERS })
       : url.href;
   });
 }

@@ -3,7 +3,9 @@
  * vidzy, DoodStream. `impit` (Rust, napi) rejoue la poignee de main TLS et HTTP/2 de Chrome.
  *
  *  - fsvid / vidzy: page lisible depuis le VPS avec l'empreinte Chrome; le m3u8 est dans un
- *    script "packer" (`sources:[{src:"..."}]`), a cote d'un leurre `/troll/`.
+ *    script "packer" (`sources:[{src:"..."}]`), a cote d'un leurre `/troll/`. Vidzy l'ecrit en
+ *    clair depuis 12/2026 (`SRC="https:\/\/..."`); sa signature `s=&e=` doit suivre chaque
+ *    playlist et segment, ce que fait deja le proxy de flux (resolveChild).
  *  - DoodStream: la page ne repond qu'a une IP residentielle -> tunnel NAS (SIMKL_PROXY_URL),
  *    et la video est liee a cette IP: la lecture passe donc aussi par le tunnel (allVia).
  */
@@ -43,8 +45,9 @@ async function fetchText(url, headers = {}, { method = 'GET', body } = {}) {
 function packedSource(html, unpackPacker) {
   const blocks = [html, ...[...html.matchAll(/eval\(function\(p,a,c,k[\s\S]*?<\/script>/g)].map((m) => unpackPacker(m[0]) || '')];
   for (const js of blocks) {
-    for (const m of js.matchAll(/(?:src|file)\s*:\s*["']([^"']+\.m3u8[^"']*)["']/g)) {
-      if (!/\/troll\//i.test(m[1])) return m[1];
+    for (const m of js.matchAll(/(?:(?:src|file)\s*:|\bSRC\s*=)\s*["']([^"']+\.m3u8[^"']*)["']/g)) {
+      const url = m[1].replace(/\\\//g, '/');
+      if (!/\/troll\//i.test(url)) return url;
     }
   }
   return null;

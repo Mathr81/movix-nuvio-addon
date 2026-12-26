@@ -69,6 +69,11 @@ test('fsvid/vidzy: m3u8 tire du packer, leurre /troll/ ignore', () => {
   const packed = `<script>eval(function(p,a,c,k,e,d){}('0:[{1:"2://3/4/5.6"},{1:"2://3/7/8.6"}]',9,9,'sources|src|https|cdn|troll|x|m3u8|hls2|master'.split('|'),0,{}))</script>`;
   assert.strictEqual(packedSource(packed, unpackPacker), 'https://cdn/hls2/master.m3u8');
   assert.strictEqual(packedSource('<html></html>', unpackPacker), null);
+  // Lecteur Vidzy de 12/2026: URL en clair, barres echappees.
+  assert.strictEqual(
+    packedSource('<script>var TOK="a",SRC="https:\\/\\/u14.vidzy.org\\/hls\\/x\\/master.m3u8?s=a&e=1";</script>', unpackPacker),
+    'https://u14.vidzy.org/hls/x/master.m3u8?s=a&e=1',
+  );
 });
 
 test('DoodStream: pass_md5, jeton et URL finale', () => {
@@ -105,9 +110,10 @@ test('Earnvids et ses domaines anonymes ont un extracteur local', () => {
   assert.ok(hasLocalExtractor('https://smoothpre.com/embed/abc'));
 });
 
-test('Stream Origin: flux lu dans les donnees de la page, echappees ou non', () => {
-  const { streamOriginUrl } = require('../src/streaming/hosterExtract');
-  assert.strictEqual(streamOriginUrl('"file_code":"x","hls":"","mp4":""'), null);
-  assert.strictEqual(streamOriginUrl('\\"hls\\":\\"https://cdn.example/v/master.m3u8?t=1\\u0026e=2\\",\\"mp4\\":\\"\\"'), 'https://cdn.example/v/master.m3u8?t=1&e=2');
-  assert.strictEqual(streamOriginUrl('"hls":"","mp4":"https://cdn.example/v.mp4"'), 'https://cdn.example/v.mp4');
+test('Stream Origin: donnees du lecteur lues dans la page', () => {
+  const { streamOriginData } = require('../src/streaming/hosterExtract');
+  const page = (json) => `<script id="so-play" type="application/json">${json}</script>`;
+  assert.deepStrictEqual(streamOriginData(page('{"data":{"ad":"j","view":"v","hls":""}}')), { ad: 'j', view: 'v', hls: '' });
+  assert.strictEqual(streamOriginData(page('{"error":"No file"}')), null);
+  assert.strictEqual(streamOriginData('<html></html>'), null);
 });

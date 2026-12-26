@@ -158,6 +158,17 @@ async function meta(id) {
 }
 
 /**
+ * Liens a proposer pour un flux: le direct, puis la `proxyUrl` signee de Movix (VIP).
+ * Un direct heberge par l'API Movix elle-meme (playlists FCTV) rend 403 a tout lecteur,
+ * faute de l'Origin du site: seul le proxy est alors jouable.
+ */
+function playableLinks({ url, proxyUrl }) {
+  const fallback = proxyUrl && proxyUrl !== url ? proxyUrl : null;
+  const refused = fallback && new URL(url).origin === new URL(config.MAIN_API_BASE_URL).origin;
+  return { direct: refused ? null : url, fallback };
+}
+
+/**
  * Flux d'une chaine, au format Stremio.
  *
  * Un flux marque `_isEmbed` est une PAGE, pas un media: le proposer tel quel donnerait un
@@ -187,18 +198,21 @@ async function streams(id) {
         }
         continue;
       }
-      out.push({
-        name: 'Movix TV',
-        title,
-        url: row.url,
-        behaviorHints: { notWebReady: false },
-      });
+      const { direct, fallback } = playableLinks(row);
+      if (direct) {
+        out.push({
+          name: 'Movix TV',
+          title,
+          url: direct,
+          behaviorHints: { notWebReady: false },
+        });
+      }
       // URL signee a utiliser TELLE QUELLE: la reconstruire la rendrait invalide.
-      if (row.proxyUrl && row.proxyUrl !== row.url) {
+      if (fallback) {
         fallbacks.push({
           name: 'Movix TV',
           title: `${title} · via proxy Movix`,
-          url: row.proxyUrl,
+          url: fallback,
           behaviorHints: { notWebReady: false },
         });
       }
@@ -251,4 +265,4 @@ async function resolveNorthlive(row) {
   }
 }
 
-module.exports = { enabled, isLiveTvId, catalogs, catalog, meta, streams, ID_PREFIX, CATALOG_PREFIX };
+module.exports = { playableLinks, enabled, isLiveTvId, catalogs, catalog, meta, streams, ID_PREFIX, CATALOG_PREFIX };

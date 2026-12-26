@@ -103,7 +103,8 @@ async function responds(url, timeoutMs = config.IPTV_CHECK_TIMEOUT_MS) {
     });
     if (!first || first.length === 0) return false;
     const hls = /mpegurl/i.test(res.headers['content-type'] || '') || /\.m3u8(?:$|\?)/i.test(url);
-    return hls ? first.toString('utf8', 0, 64).includes('#EXTM3U') : true;
+    // Un direct n'a pas de fin: NorthLive sert un clip "mise a jour" ferme par ENDLIST a la place des chaines mortes.
+    return hls ? first.toString('utf8', 0, 64).includes('#EXTM3U') && !first.includes('#EXT-X-ENDLIST') : true;
   } finally {
     res.data.destroy();
   }
