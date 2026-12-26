@@ -10,14 +10,8 @@ const gunzip = promisify(zlib.gunzip);
 const PROVIDERS = [require('./vdrk'), require('./opensubtitles')];
 
 /**
- * Sous-titres, en cascade de fournisseurs.
- *
- * SUBTITLE_PROVIDERS donne l'ordre. La cascade se fait **par langue** et non en tout ou
- * rien: si vdrk n'a pas de piste francaise sur un titre confidentiel mais qu'il a
- * l'anglais, OpenSubtitles n'est interroge que pour le francais. C'est tout l'interet
- * d'un repli -- combler un trou, pas remplacer l'ensemble.
- *
- * Un fournisseur n'est donc appele que s'il reste une langue a pourvoir.
+ * Sous-titres de plusieurs fournisseurs (cf. mergeTracks). SUBTITLE_PROVIDERS donne
+ * l'ordre: le premier fournit, les suivants servent de repli, langue par langue.
  */
 function activeProviders() {
   const order = config.SUBTITLE_PROVIDERS;
@@ -139,50 +133,57 @@ async function collectTracks({ type, tmdbId, season, episode }) {
   if (!config.SUBTITLES_ENABLED) return [];
 
   const wanted = config.SUBTITLE_LANGS;
-  const byLang = new Map();
-  const origine = [];
+  const providers = activeProviders();
+  // Tous en parallele: le repli est deja la si le premier n'a rien dans une langue.
+  const results = await Promise.all(
+    providers.map((provider) => searchWith(provider, { type, tmdbId, season, episode, langs: wanted })),
+  );
 
-  for (const provider of activeProviders()) {
-    const manquantes = wanted.filter((lang) => !byLang.has(lang));
-    if (manquantes.length === 0) break;
+  const tracks = mergeTracks(
+    providers.map((provider, i) => ({ provider, found: results[i] })),
+    wanted,
+    Math.max(config.SUBTITLES_PER_LANG, 1),
+  );
+  const origine = providers
+    .map((provider) => `${provider.name}:${tracks.filter((t) => t.provider === provider.name).length}`)
+    .join(', ');
+  console.log(`[subtitles] tmdbId=${tmdbId} ${tracks.length} piste(s) (${origine})`);
+  return tracks;
+}
 
-    const found = await searchWith(provider, { type, tmdbId, season, episode, langs: manquantes });
-    let retenues = 0;
-    for (const item of found) {
-      // On ne prend que les langues encore vides: le premier fournisseur qui a une langue
-      // la garde, sinon les listes se melangeraient sans ordre defendable.
-      if (!manquantes.includes(item.lang)) continue;
-      if (!byLang.has(item.lang)) byLang.set(item.lang, []);
-      byLang.get(item.lang).push({ ...item, provider });
-      retenues += 1;
-    }
-    if (retenues > 0) origine.push(`${provider.name}:${retenues}`);
-  }
-
-  // Le protocole prevoit plusieurs pistes par langue, differenciees par leur `id`
-  // (docs/api/responses/subtitles.md). Une seule par defaut: elles s'affichent toutes sous
-  // le meme nom de langue, et personne ne choisit entre deux "Français" identiques.
-  const perLang = Math.max(config.SUBTITLES_PER_LANG, 1);
+/**
+ * Par langue: chaque fournisseur trie ses pistes (malentendants en dernier, puis son
+ * score), une seule par release. La langue est servie par le PREMIER fournisseur de
+ * SUBTITLE_PROVIDERS qui en a; les suivants ne servent que s'il n'a rien dans cette langue.
+ *
+ * Ni alternance ni complement: mesure sur l'audio de 5 titres (2026-12-15), chaque piste
+ * vdrk etait soit la copie d'un fichier OpenSubtitles (meme calage, meme nombre de
+ * repliques), soit inutilisable (fichier tronque, decale de 20 s, autre episode), et vdrk
+ * ne dit rien qui permette de les trier. Completer avec lui ajoutait doublons et erreurs.
+ */
+function mergeTracks(byProvider, wanted, perLang) {
   const tracks = [];
-
   for (const lang of wanted) {
-    const entries = byLang.get(lang);
-    if (!entries) continue;
-    entries.sort((a, b) => b.score - a.score);
-    entries.slice(0, perLang).forEach((entry, index) => {
+    const lists = byProvider.map(({ provider, found }) => {
+      const seen = new Set();
+      return found
+        .filter((item) => item.lang === lang)
+        .sort((a, b) => (a.hi === b.hi ? b.score - a.score : a.hi ? 1 : -1))
+        .filter((item) => !item.release || (!seen.has(item.release) && seen.add(item.release)))
+        .map((item) => ({ ...item, provider }));
+    });
+    const picked = (lists.find((list) => list.length > 0) || []).slice(0, perLang);
+    // Malentendants: apres toutes les pistes normales, quel que soit le fournisseur.
+    picked.sort((a, b) => (a.hi === b.hi ? 0 : a.hi ? 1 : -1));
+    picked.forEach((entry, index) => {
       tracks.push({
-        id: `movix-${entry.provider.id}-${lang}${index > 0 ? `-${index + 1}` : ''}`,
+        id: `movix-${lang}-${index + 1}-${entry.provider.id}`,
         lang,
         url: entry.url,
         provider: entry.provider.name,
       });
     });
   }
-
-  console.log(
-    `[subtitles] tmdbId=${tmdbId} ${tracks.length} piste(s)` +
-      (origine.length > 0 ? ` (${origine.join(', ')})` : ' (aucun fournisseur n\'a repondu)'),
-  );
   return tracks;
 }
 
@@ -207,4 +208,4 @@ async function buildSubtitles({ type, tmdbId, season, episode, publicBaseUrl }) 
   return toStremio(await collectTracks({ type, tmdbId, season, episode }), publicBaseUrl);
 }
 
-module.exports = { PROVIDERS, buildSubtitles, collectTracks, fetchAsVtt, readPayload, subtitleUrl, isAllowedHost };
+module.exports = { PROVIDERS, buildSubtitles, collectTracks, mergeTracks, fetchAsVtt, readPayload, subtitleUrl, isAllowedHost };

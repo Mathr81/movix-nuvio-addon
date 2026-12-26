@@ -21,7 +21,8 @@ function srtToVtt(srt) {
 function decodeSubtitle(buffer) {
   const asUtf8 = buffer.toString('utf8');
   if (!asUtf8.includes('�')) return asUtf8;
-  return buffer.toString('latin1');
+  // CP1252 plutot que latin-1: memes accents, mais aussi œ, ’ et … (0x80-0x9F), courants en francais.
+  return new TextDecoder('windows-1252').decode(buffer);
 }
 
 /**

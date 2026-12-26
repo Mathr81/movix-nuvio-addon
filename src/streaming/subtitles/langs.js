@@ -61,10 +61,13 @@ const BY_LABEL = {
 function parseLabel(label) {
   const raw = String(label || '').trim();
   const match = raw.match(/^(.*?)(\d+)?$/);
-  const name = (match?.[1] || raw).trim().toLowerCase();
+  let name = (match?.[1] || raw).trim().toLowerCase();
+  // "English Hi4": piste pour malentendants ("[porte qui claque]"), proposee en dernier.
+  const hi = / hi$/.test(name);
+  if (hi) name = name.slice(0, -3).trim();
   const variant = Number(match?.[2]) || 1;
   const code = BY_LABEL[name] || null;
-  return { code, variant, name };
+  return { code, variant, name, hi };
 }
 
 module.exports = { parseLabel, BY_LABEL };

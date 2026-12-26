@@ -384,17 +384,17 @@ const config = {
   // Langues de sous-titres proposees (codes ISO 639-2/B, ex: fre,eng).
   SUBTITLE_LANGS: readList('SUBTITLE_LANGS', ['fre', 'eng']),
   SUBTITLES_ENABLED: readBool('SUBTITLES_ENABLED', true),
-  // Fournisseurs interroges, DANS L'ORDRE. La cascade se fait par langue: le second
-  // n'est appele que pour les langues que le premier n'a pas fournies.
+  // Fournisseurs, DANS L'ORDRE: le premier fournit les pistes, les suivants servent de
+  // repli pour une langue ou il n'a rien.
+  //   opensubtitles  classe ses pistes (auteur, note, telechargements): la meilleure en tete
   //   vdrk           deja en WebVTT, indexe par id TMDB, sans cle
-  //   opensubtitles  plus fourni sur les titres anciens, mais .gz + SRT + encodage devine
-  SUBTITLE_PROVIDERS: readList('SUBTITLE_PROVIDERS', ['vdrk', 'opensubtitles']),
+  SUBTITLE_PROVIDERS: readList('SUBTITLE_PROVIDERS', ['opensubtitles', 'vdrk']),
   VDRK_BASE_URL: readEnv('VDRK_BASE_URL', 'https://sub.vdrk.site'),
   // Origin/Referer attendus par l'index vdrk (le site qui l'utilise).
   VDRK_ORIGIN: readEnv('VDRK_ORIGIN', 'https://aether.ist'),
-  // Pistes proposees par langue (les plus telechargees d'abord). Au-dela de 1, elles
-  // portent toutes le meme nom de langue -- le protocole ne les distingue que par leur id.
-  SUBTITLES_PER_LANG: Number(readEnv('SUBTITLES_PER_LANG', 1)),
+  // Pistes proposees par langue, la meilleure d'abord. Elles portent toutes le meme nom de
+  // langue dans Nuvio: le protocole ne les distingue que par leur id.
+  SUBTITLES_PER_LANG: Number(readEnv('SUBTITLES_PER_LANG', 4)),
   // Afficher "· OpenSubtitles" a cote de la langue. La specification prevoit qu'un libelle
   // libre soit affiche tel quel, mais Nuvio normalise ce champ et rend "inconnu" tout ce
   // qui n'est pas un code ISO 639-2. A n'activer que si ton lecteur suit la specification.

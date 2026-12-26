@@ -44,12 +44,13 @@ async function search({ type, tmdbId, season, episode }) {
 
   return rows
     .map((row) => {
-      const { code, variant } = parseLabel(row?.label);
+      const { code, variant, hi } = parseLabel(row?.label);
       if (!code || !row?.file) return null;
       return {
         lang: code,
         url: safeUrl(row.file),
         name: row.label,
+        hi,
         // La piste sans numero est celle que vdrk presente en premier: on garde cet ordre
         // plutot que d'inventer un classement qu'aucune donnee ne soutient.
         score: -variant,
